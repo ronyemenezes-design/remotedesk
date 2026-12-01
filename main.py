@@ -57,7 +57,7 @@ async def main():
     print("=" * 65)
 
     local_ip = get_local_ip()
-    port_web = 8080
+    port_web = int(os.environ.get("PORT", 8080))
     port_agent = 9999
 
     # 1. Inicializar Serviço de Sinalização
