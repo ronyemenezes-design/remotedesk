@@ -53,7 +53,7 @@ def open_desktop_window(url):
 
 async def main():
     print("=" * 65)
-    print("   RemoteDesk - Sistema de Acesso Remoto P2P (Estilo AnyDesk)   ")
+    print("   Seven Acesso Remoto — Seven Contabilidade (P2P)   ")
     print("=" * 65)
 
     local_ip = get_local_ip()

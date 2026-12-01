@@ -69,18 +69,18 @@ exe = EXE(
 if sys.platform == 'darwin':
     app = BUNDLE(
         exe,
-        name='RemoteDesk.app',
+        name='SevenAcesso.app',
         icon=os.path.join(BASE_DIR, 'assets', 'icon.icns') if os.path.exists(os.path.join(BASE_DIR, 'assets', 'icon.icns')) else None,
-        bundle_identifier='com.remotedesk.app',
+        bundle_identifier='br.com.contecomseven.acesso',
         info_plist={
-            'CFBundleName': 'RemoteDesk',
-            'CFBundleDisplayName': 'RemoteDesk',
-            'CFBundleIdentifier': 'com.remotedesk.app',
+            'CFBundleName': 'Seven Acesso',
+            'CFBundleDisplayName': 'Seven Acesso Remoto',
+            'CFBundleIdentifier': 'br.com.contecomseven.acesso',
             'CFBundleVersion': '1.0.0',
             'CFBundleShortVersionString': '1.0.0',
             'NSHighResolutionCapable': 'True',
             'LSMinimumSystemVersion': '11.0',
-            'NSScreenCaptureUsageDescription': 'RemoteDesk precisa de permissão para capturar a tela para transmissão remota.',
-            'NSAccessibilityUsageDescription': 'RemoteDesk precisa de permissão de acessibilidade para controlar o mouse e teclado.',
+            'NSScreenCaptureUsageDescription': 'Seven Acesso Remoto precisa de permissão para capturar a tela para suporte remoto.',
+            'NSAccessibilityUsageDescription': 'Seven Acesso Remoto precisa de permissão de acessibilidade para controlar o mouse e teclado.',
         }
     )
