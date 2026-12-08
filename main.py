@@ -55,6 +55,17 @@ def port_in_use(host, port):
         s.close()
 
 
+def running_instance_is_current(port):
+    """Confere se quem responde na porta é esta mesma versão do Seven Acesso (modo cliente)."""
+    try:
+        import urllib.request
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/app.js", timeout=3) as resp:
+            body = resp.read().decode("utf-8", errors="ignore")
+        return "seven_id_fixo" in body
+    except Exception:
+        return False
+
+
 def find_client_browser():
     """Windows: Edge (vem em todo Windows 10/11) ou Chrome. Mac: Google Chrome."""
     candidates = []
@@ -169,6 +180,15 @@ async def main():
         port_web = CLIENT_PORT
         # Já está aberto (usuário clicou duas vezes de novo): só traz a janela e sai.
         if port_in_use("127.0.0.1", port_web) or port_in_use("127.0.0.1", port_agent):
+            if not running_instance_is_current(port_web):
+                # Outra versão (antiga) do Seven Acesso ocupa as portas: se a janela nova
+                # se ligar a ela, a tela não é transmitida inteira e o mouse não funciona.
+                show_client_message(
+                    "Seven Acesso Remoto",
+                    "Uma versão antiga do Seven Acesso ainda está aberta neste computador. "
+                    "Reinicie o computador (ou encerre o Seven Acesso antigo) e abra o Seven Acesso novamente.",
+                )
+                return
             if not launch_client_window(client_url):
                 webbrowser.open(client_url)
             return
