@@ -13,6 +13,10 @@ class NativeHostAgent:
         self.injector = InputInjector()
         self.server = None
 
+    def connected_clients(self):
+        inst = getattr(self, "server_instance", None)
+        return len(inst.clients) if inst else 0
+
     def get_status_payload(self):
         return {
             "type": "agent_status",
@@ -30,6 +34,7 @@ class NativeHostAgent:
             on_connect_handler=self.handle_connect,
             on_message_handler=self.handle_input_event,
         )
+        self.server_instance = server_instance
         self.server = await server_instance.start()
         print(f"[HostAgent] Agente nativo ativo em ws://127.0.0.1:{self.port} (pronto para controlar mouse/teclado)")
         return self.server

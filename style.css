@@ -1137,3 +1137,23 @@ input[type="text"]:focus {
 .hidden {
   display: none !important;
 }
+
+/* ==========================================
+   MODO CLIENTE (SevenAcesso.exe no Windows)
+   Tela enxuta como a do AnyDesk: só o ID, a senha opcional e o status.
+   ========================================== */
+body.modo-cliente .nav-links,
+body.modo-cliente .hero-section,
+body.modo-cliente .client-card,
+body.modo-cliente .downloads-section,
+body.modo-cliente .features-section,
+body.modo-cliente .app-footer {
+  display: none !important;
+}
+body.modo-cliente .console-section .section-header p {
+  display: none;
+}
+body.modo-cliente .cards-grid {
+  grid-template-columns: minmax(0, 520px);
+  justify-content: center;
+}

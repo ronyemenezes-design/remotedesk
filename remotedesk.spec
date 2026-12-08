@@ -42,6 +42,17 @@ a = Analysis(
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
 # Configuração de Executável (.exe para Windows / binário para macOS)
+IS_WIN = sys.platform.startswith('win')
+IS_MAC = sys.platform == 'darwin'
+
+if IS_MAC and os.path.exists(os.path.join(BASE_DIR, 'assets', 'icon.icns')):
+    EXE_ICON = os.path.join(BASE_DIR, 'assets', 'icon.icns')
+elif IS_WIN and os.path.exists(os.path.join(BASE_DIR, 'assets', 'seven-app-icon.png')):
+    # PyInstaller converte o PNG para .ico (requer o pacote Pillow no ambiente de build)
+    EXE_ICON = os.path.join(BASE_DIR, 'assets', 'seven-app-icon.png')
+else:
+    EXE_ICON = None
+
 exe = EXE(
     pyz,
     a.scripts,
@@ -49,7 +60,7 @@ exe = EXE(
     a.zipfiles,
     a.datas,
     [],
-    name='RemoteDesk',
+    name='SevenAcesso' if IS_WIN else 'RemoteDesk',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -58,11 +69,12 @@ exe = EXE(
     runtime_tmpdir=None,
     console=False,  # Não abre janela de prompt/terminal preta (abre direto como app GUI)
     disable_windowed_traceback=False,
-    argv_emulation=True,
+    argv_emulation=IS_MAC,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=os.path.join(BASE_DIR, 'assets', 'icon.icns') if sys.platform == 'darwin' and os.path.exists(os.path.join(BASE_DIR, 'assets', 'icon.icns')) else None
+    icon=EXE_ICON,
+    version=None,
 )
 
 # Configuração do Pacote .app para macOS
