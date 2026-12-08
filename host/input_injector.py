@@ -86,6 +86,9 @@ class InputInjector:
                 ]
                 self.cf.CFDictionaryCreate.restype = c_void_p
                 self.kCFBooleanTrue = c_void_p.in_dll(self.cf, "kCFBooleanTrue")
+                self.kKeyCB = ctypes.addressof(ctypes.c_byte.in_dll(self.cf, "kCFTypeDictionaryKeyCallBacks"))
+                self.kValCB = ctypes.addressof(ctypes.c_byte.in_dll(self.cf, "kCFTypeDictionaryValueCallBacks"))
+                self.kAXPromptKey = c_void_p.in_dll(self.app, "kAXTrustedCheckOptionPrompt")
 
                 # Verificação de permissão de Acessibilidade (AXIsProcessTrusted)
                 self.app.AXIsProcessTrusted.restype = c_bool
@@ -148,13 +151,11 @@ class InputInjector:
         try:
             if not prompt:
                 return bool(self.app.AXIsProcessTrusted())
-            key = self.cf.CFStringCreateWithCString(None, b"AXTrustedCheckOptionPrompt", 0x08000100)
-            keys = (c_void_p * 1)(key)
+            keys = (c_void_p * 1)(self.kAXPromptKey)
             vals = (c_void_p * 1)(self.kCFBooleanTrue)
-            options = self.cf.CFDictionaryCreate(None, keys, vals, 1, None, None)
+            options = self.cf.CFDictionaryCreate(None, keys, vals, 1, self.kKeyCB, self.kValCB)
             trusted = bool(self.app.AXIsProcessTrustedWithOptions(options))
             self.cf.CFRelease(options)
-            self.cf.CFRelease(key)
             return trusted
         except Exception:
             return False

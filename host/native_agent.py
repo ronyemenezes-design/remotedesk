@@ -77,6 +77,13 @@ class NativeHostAgent:
 
         elif action == "request_accessibility_prompt":
             trusted = self.injector.is_accessibility_trusted(prompt=True)
+            if sys.platform == "darwin" and not trusted:
+                import subprocess
+                subprocess.Popen(
+                    ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
             payload = self.get_status_payload()
             payload["accessibility"] = trusted
             await client.send_json(payload)
