@@ -7,6 +7,16 @@ import sys
 from host.input_injector import InputInjector
 
 
+# Só as páginas do próprio Seven Acesso podem mandar comandos de mouse/teclado.
+# Sem esta lista, qualquer site aberto no computador do cliente conseguiria
+# conectar em ws://127.0.0.1:9999 e controlar o mouse e o teclado.
+AGENT_ALLOWED_ORIGINS = {
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+    "https://ronyemenezes-design.github.io",
+}
+
+
 class NativeHostAgent:
     def __init__(self, port=9999):
         self.port = port
@@ -33,6 +43,7 @@ class NativeHostAgent:
             port=self.port,
             on_connect_handler=self.handle_connect,
             on_message_handler=self.handle_input_event,
+            allowed_origins=AGENT_ALLOWED_ORIGINS,
         )
         self.server_instance = server_instance
         self.server = await server_instance.start()

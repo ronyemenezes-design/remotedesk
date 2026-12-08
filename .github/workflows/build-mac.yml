@@ -73,4 +73,9 @@ jobs:
           if ! gh release view mac >/dev/null 2>&1; then
             gh release create mac --title "Seven Acesso para Mac" --notes "Abra o .dmg, arraste o Seven Acesso para Aplicativos e abra. Requer Google Chrome." --latest=false || true
           fi
+          # Guarda a versão que estava no ar na Release "mac-anterior" (para voltar rápido se precisar)
+          if gh release download mac --pattern "SevenAcesso-Mac-${{ matrix.arch }}.dmg" --dir anterior --clobber; then
+            gh release view mac-anterior >/dev/null 2>&1 || gh release create mac-anterior --title "Seven Acesso Mac (versão anterior)" --notes "Cópia da versão que estava publicada antes da última atualização." --latest=false || true
+            gh release upload mac-anterior "anterior/SevenAcesso-Mac-${{ matrix.arch }}.dmg" --clobber || true
+          fi
           gh release upload mac "SevenAcesso-Mac-${{ matrix.arch }}.dmg" --clobber

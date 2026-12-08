@@ -122,13 +122,16 @@ class WebSocketClient:
 
 
 class HTTPServerWithWebSocket:
-    def __init__(self, host="0.0.0.0", port=8080, static_dir="web", on_message_handler=None, on_disconnect_handler=None, on_connect_handler=None):
+    def __init__(self, host="0.0.0.0", port=8080, static_dir="web", on_message_handler=None, on_disconnect_handler=None, on_connect_handler=None, allowed_origins=None):
         self.host = host
         self.port = port
         self.static_dir = os.path.abspath(static_dir)
         self.on_message = on_message_handler
         self.on_disconnect = on_disconnect_handler
         self.on_connect = on_connect_handler
+        # None = aceita qualquer origem (servidor de sinalização). Um conjunto = só essas
+        # origens podem abrir WebSocket (agente de mouse/teclado).
+        self.allowed_origins = set(allowed_origins) if allowed_origins else None
         self.clients = set()
 
     async def start(self):
@@ -176,6 +179,16 @@ class HTTPServerWithWebSocket:
                 pass
 
     async def upgrade_websocket(self, reader, writer, path, headers):
+        if self.allowed_origins is not None:
+            origin = headers.get("origin")
+            # Navegadores sempre enviam Origin no WebSocket; sem Origin é um programa local.
+            if origin is not None and origin.rstrip("/").lower() not in self.allowed_origins:
+                print(f"[Servidor] WebSocket recusado para a origem não autorizada: {origin}")
+                writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                await writer.drain()
+                writer.close()
+                return
+
         ws_key = headers.get("sec-websocket-key")
         if not ws_key:
             writer.write(b"HTTP/1.1 400 Bad Request\r\n\r\n")

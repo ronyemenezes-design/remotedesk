@@ -56,4 +56,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release create windows --title "Seven Acesso para Windows" --notes "Baixe o SevenAcesso.exe, dê dois cliques e informe o ID ao analista da Seven." --latest
           }
+          # Guarda a versão que estava no ar na Release "windows-anterior" (para voltar rápido se precisar)
+          gh release view windows-anterior *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create windows-anterior --title "Seven Acesso Windows (versão anterior)" --notes "Cópia da versão que estava publicada antes da última atualização." --latest=false
+          }
+          gh release download windows --pattern SevenAcesso.exe --dir anterior --clobber
+          if ($LASTEXITCODE -eq 0) { gh release upload windows-anterior anterior/SevenAcesso.exe --clobber }
           gh release upload windows dist/SevenAcesso.exe --clobber
