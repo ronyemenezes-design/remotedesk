@@ -890,8 +890,50 @@ class RemoteDeskApp {
     this.autoShareTried = true;
     const ok = await this.startScreenSharing({ silent: true });
     if (!ok) {
-      this.agentStatusText.textContent = 'Clique em "Iniciar Compartilhamento de Tela" para liberar o acesso.';
+      if (this.isMacClient()) {
+        this.showMacScreenRecordingHelp();
+      } else {
+        this.agentStatusText.textContent = 'Clique em "Iniciar Compartilhamento de Tela" para liberar o acesso.';
+      }
     }
+  }
+
+  isMacClient() {
+    return this.clientMode && /Mac/i.test(navigator.platform || navigator.userAgent);
+  }
+
+  // No Mac, o macOS só deixa o Chrome capturar a tela depois que a pessoa libera
+  // "Gravação de Tela" nos Ajustes — e o Chrome precisa ser reaberto em seguida.
+  showMacScreenRecordingHelp() {
+    if (document.getElementById('mac-screen-help')) return;
+    const box = document.createElement('div');
+    box.id = 'mac-screen-help';
+    box.className = 'mac-permission-help';
+    box.innerHTML = `
+      <strong>Falta liberar a Gravação de Tela no Mac</strong>
+      <ol>
+        <li>Clique em <b>Abrir Ajustes</b> abaixo.</li>
+        <li>Na lista <b>Gravação de Tela</b>, ative o <b>Google Chrome</b>.</li>
+        <li>Feche esta janela e abra o <b>Seven Acesso</b> de novo.</li>
+      </ol>
+      <div class="mac-permission-actions">
+        <button type="button" class="btn btn-primary" id="btn-open-screen-settings">Abrir Ajustes</button>
+        <button type="button" class="btn btn-secondary" id="btn-retry-share">Tentar novamente</button>
+      </div>
+    `;
+    const anchor = this.btnStartSharing && this.btnStartSharing.parentNode;
+    if (anchor) {
+      anchor.insertBefore(box, this.btnStartSharing.nextSibling);
+    }
+    box.querySelector('#btn-open-screen-settings').addEventListener('click', () => {
+      if (this.nativeAgentWs && this.nativeAgentWs.readyState === WebSocket.OPEN) {
+        this.nativeAgentWs.send(JSON.stringify({ action: 'open_screen_recording_settings' }));
+      }
+    });
+    box.querySelector('#btn-retry-share').addEventListener('click', async () => {
+      const ok = await this.startScreenSharing({ silent: true });
+      if (ok) box.remove();
+    });
   }
 
   async startScreenSharing(options = {}) {

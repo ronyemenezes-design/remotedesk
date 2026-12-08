@@ -80,6 +80,16 @@ class NativeHostAgent:
         elif action == "get_status" or action == "get_screen_info":
             await client.send_json(self.get_status_payload())
 
+        elif action == "open_screen_recording_settings":
+            # Ajustes do Sistema > Privacidade e Segurança > Gravação de Tela (macOS)
+            if sys.platform == "darwin":
+                import subprocess
+                subprocess.Popen(
+                    ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+
         elif action == "request_accessibility_prompt":
             trusted = self.injector.is_accessibility_trusted(prompt=True)
             if sys.platform == "darwin" and not trusted:

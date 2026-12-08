@@ -34,10 +34,14 @@ def get_local_ip():
     except Exception:
         return "127.0.0.1"
 
-# Executável do Windows (SevenAcesso.exe): modo "cliente", igual ao AnyDesk — dois cliques,
-# mostra o ID, transmite a tela e libera mouse/teclado sem nenhum outro passo.
-IS_WINDOWS_CLIENT_EXE = getattr(sys, "frozen", False) and sys.platform.startswith("win")
+# App do cliente (SevenAcesso.exe no Windows / SevenAcesso.app no Mac): modo "cliente",
+# igual ao AnyDesk — abre, mostra o ID, transmite a tela e libera mouse/teclado.
+IS_FROZEN = getattr(sys, "frozen", False)
+IS_MAC = sys.platform == "darwin"
+IS_WIN = sys.platform.startswith("win")
+IS_CLIENT_APP = IS_FROZEN and (IS_WIN or IS_MAC)
 CLIENT_PORT = 8080
+CHROME_DOWNLOAD_URL = "https://www.google.com/chrome/"
 
 
 def port_in_use(host, port):
@@ -51,21 +55,44 @@ def port_in_use(host, port):
         s.close()
 
 
-def find_windows_browser():
-    """Localiza o Edge (vem em todo Windows 10/11) ou, na falta dele, o Chrome."""
+def running_instance_is_current(port):
+    """Confere se quem responde na porta é esta mesma versão do Seven Acesso (modo cliente)."""
+    try:
+        import urllib.request
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/app.js", timeout=3) as resp:
+            body = resp.read().decode("utf-8", errors="ignore")
+        return "seven_id_fixo" in body
+    except Exception:
+        return False
+
+
+def find_client_browser():
+    """Windows: Edge (vem em todo Windows 10/11) ou Chrome. Mac: Google Chrome."""
     candidates = []
-    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
-        if not base:
-            continue
-        candidates.append(os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"))
-    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.environ.get("LOCALAPPDATA")):
-        if not base:
-            continue
-        candidates.append(os.path.join(base, "Google", "Chrome", "Application", "chrome.exe"))
+    if IS_WIN:
+        for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
+            if base:
+                candidates.append(os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"))
+        for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.environ.get("LOCALAPPDATA")):
+            if base:
+                candidates.append(os.path.join(base, "Google", "Chrome", "Application", "chrome.exe"))
+    elif IS_MAC:
+        for base in ("/Applications", os.path.expanduser("~/Applications")):
+            candidates.append(os.path.join(base, "Google Chrome.app", "Contents", "MacOS", "Google Chrome"))
     for path in candidates:
         if os.path.exists(path):
             return path
     return None
+
+
+def client_profile_dir():
+    if IS_MAC:
+        base = os.path.expanduser("~/Library/Application Support/SevenAcesso")
+    else:
+        base = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "SevenAcesso")
+    path = os.path.join(base, "Navegador")
+    os.makedirs(path, exist_ok=True)
+    return path
 
 
 def launch_client_window(url):
@@ -73,17 +100,15 @@ def launch_client_window(url):
     Abre a janela do Seven Acesso num perfil de navegador exclusivo, com opções que:
     - escolhem a tela inteira automaticamente (sem a janela "escolha o que compartilhar");
     - mantêm a transmissão ativa mesmo com a janela minimizada.
-    Retorna o processo do navegador (ou None se não encontrou Edge/Chrome).
+    Retorna o processo do navegador (ou None se não encontrou o navegador).
     """
-    browser = find_windows_browser()
+    browser = find_client_browser()
     if not browser:
         return None
-    profile_dir = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "SevenAcesso", "Navegador")
-    os.makedirs(profile_dir, exist_ok=True)
     args = [
         browser,
         f"--app={url}",
-        f"--user-data-dir={profile_dir}",
+        f"--user-data-dir={client_profile_dir()}",
         # O nome da fonte de captura depende do idioma; em inglês a tela inteira se chama "Entire screen".
         "--lang=en-US",
         "--auto-select-desktop-capture-source=Entire screen",
@@ -94,16 +119,34 @@ def launch_client_window(url):
         "--disable-backgrounding-occluded-windows",
         "--window-size=1100,760",
     ]
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if IS_MAC:
+        # No Mac o Chrome ignora --lang; o idioma da interface vem do AppleLanguages.
+        args += ["-AppleLanguages", "(en-US)"]
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WIN else 0
     return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=creationflags)
 
 
-def show_windows_message(title, text):
-    try:
-        import ctypes
-        ctypes.windll.user32.MessageBoxW(None, text, title, 0x40)
-    except Exception:
-        pass
+def show_client_message(title, text, offer_chrome_download=False):
+    if IS_WIN:
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, text, title, 0x40)
+        except Exception:
+            pass
+    elif IS_MAC:
+        safe_text = text.replace('"', "'")
+        if offer_chrome_download:
+            script = (
+                f'set r to display dialog "{safe_text}" with title "{title}" '
+                f'buttons {{"Fechar", "Baixar o Chrome"}} default button "Baixar o Chrome" with icon caution\n'
+                f'if button returned of r is "Baixar o Chrome" then open location "{CHROME_DOWNLOAD_URL}"'
+            )
+        else:
+            script = f'display dialog "{safe_text}" with title "{title}" buttons {{"OK"}} default button "OK"'
+        try:
+            subprocess.run(["osascript", "-e", script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
 
 
 def open_desktop_window(url):
@@ -133,10 +176,19 @@ async def main():
     port_agent = 9999
     client_url = f"http://localhost:{CLIENT_PORT}/?modo=cliente"
 
-    if IS_WINDOWS_CLIENT_EXE:
+    if IS_CLIENT_APP:
         port_web = CLIENT_PORT
         # Já está aberto (usuário clicou duas vezes de novo): só traz a janela e sai.
         if port_in_use("127.0.0.1", port_web) or port_in_use("127.0.0.1", port_agent):
+            if not running_instance_is_current(port_web):
+                # Outra versão (antiga) do Seven Acesso ocupa as portas: se a janela nova
+                # se ligar a ela, a tela não é transmitida inteira e o mouse não funciona.
+                show_client_message(
+                    "Seven Acesso Remoto",
+                    "Uma versão antiga do Seven Acesso ainda está aberta neste computador. "
+                    "Reinicie o computador (ou encerre o Seven Acesso antigo) e abra o Seven Acesso novamente.",
+                )
+                return
             if not launch_client_window(client_url):
                 webbrowser.open(client_url)
             return
@@ -149,7 +201,7 @@ async def main():
     web_server = HTTPServerWithWebSocket(
         # No .exe do cliente só a própria máquina acessa (evita o alerta do Firewall do Windows);
         # a ligação com quem controla passa pela rede P2P na internet.
-        host="127.0.0.1" if IS_WINDOWS_CLIENT_EXE else "0.0.0.0",
+        host="127.0.0.1" if IS_CLIENT_APP else "0.0.0.0",
         port=port_web,
         static_dir=static_folder,
         on_message_handler=signaling.handle_message,
@@ -161,14 +213,27 @@ async def main():
     host_agent = NativeHostAgent(port=port_agent)
     await host_agent.start()
 
-    if IS_WINDOWS_CLIENT_EXE:
+    if IS_CLIENT_APP and IS_MAC and not host_agent.injector.is_accessibility_trusted(prompt=False):
+        # Mostra o aviso do próprio macOS ("Seven Acesso quer controlar este computador")
+        # com o botão que abre Ajustes > Privacidade e Segurança > Acessibilidade.
+        host_agent.injector.is_accessibility_trusted(prompt=True)
+
+    if IS_CLIENT_APP:
         browser_proc = launch_client_window(client_url)
         if browser_proc is None:
-            show_windows_message(
-                "Seven Acesso Remoto",
-                "Não encontramos o Microsoft Edge nem o Google Chrome neste computador.\n"
-                "Instale um deles e abra o Seven Acesso novamente.",
-            )
+            if IS_MAC:
+                show_client_message(
+                    "Seven Acesso Remoto",
+                    "Para usar o Seven Acesso no Mac é preciso ter o Google Chrome instalado. "
+                    "Instale o Chrome e abra o Seven Acesso novamente.",
+                    offer_chrome_download=True,
+                )
+            else:
+                show_client_message(
+                    "Seven Acesso Remoto",
+                    "Não encontramos o Microsoft Edge nem o Google Chrome neste computador.\n"
+                    "Instale um deles e abra o Seven Acesso novamente.",
+                )
             return
         # Fechar a janela do Seven Acesso encerra o programa (como no AnyDesk).
         # A janela fica ligada ao agente local; quando ela fecha, a ligação cai.
@@ -186,9 +251,16 @@ async def main():
                 last_seen = now
                 continue
             if page_connected_once and now - last_seen > 8:
-                return  # janela fechada
+                break  # janela fechada
             if not page_connected_once and now - started > 90 and browser_proc.poll() is not None:
-                return  # a janela nunca chegou a abrir
+                break  # a janela nunca chegou a abrir
+        # Encerra o navegador do perfil exclusivo (no Mac o Chrome continua aberto sem janelas)
+        if browser_proc.poll() is None:
+            try:
+                browser_proc.terminate()
+            except Exception:
+                pass
+        return
 
     # Se for executado como aplicativo de desktop (ou sem a flag --no-browser), abre a janela
     if "--no-browser" not in sys.argv:
