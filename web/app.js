@@ -171,7 +171,13 @@ class RemoteDeskApp {
     this.btnConnectRemote.addEventListener('click', () => this.initiateRemoteConnection());
 
     if (this.btnFixAccessibility) {
-      this.btnFixAccessibility.addEventListener('click', () => this.requestMacAccessibility());
+      this.btnFixAccessibility.addEventListener('click', () => {
+        if (this.agentBlockedByBrowser) {
+          this.showLoopbackPermissionHelp();
+        } else {
+          this.requestMacAccessibility();
+        }
+      });
     }
 
     // Eventos de Acesso Não Supervisionado (Host)
@@ -445,12 +451,96 @@ class RemoteDeskApp {
   // AGENTE NATIVO LOCAL (MOUSE E TECLADO)
   // ==========================================
 
-  connectNativeAgent() {
+  // Página aberta a partir da própria máquina (app local em http://localhost:8080)?
+  // Nesse caso o navegador não exige permissão de "rede local" para falar com o agente.
+  isLoopbackOrigin() {
+    const h = window.location.hostname;
+    return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h.endsWith('.localhost');
+  }
+
+  // Chrome/Edge 147+ (abr/2026) exigem a permissão "Local Network Access" para que um site
+  // público (ex.: GitHub Pages) abra WebSocket para 127.0.0.1. Sem ela, o agente nunca conecta
+  // e a sessão fica "Apenas Visualização". Retorna 'granted' | 'prompt' | 'denied' | 'unknown'.
+  async getLoopbackPermissionState() {
+    if (this.isLoopbackOrigin() || !navigator.permissions || !navigator.permissions.query) {
+      return 'unknown';
+    }
+    for (const name of ['loopback-network', 'local-network-access', 'local-network']) {
+      try {
+        const status = await navigator.permissions.query({ name });
+        if (!this.loopbackPermissionWatched) {
+          this.loopbackPermissionWatched = true;
+          status.addEventListener('change', () => {
+            this.loopbackPermissionState = status.state;
+            if (status.state !== 'denied') {
+              this.connectNativeAgent();
+            } else {
+              this.showAgentBlockedByBrowser();
+            }
+          });
+        }
+        return status.state;
+      } catch (e) {
+        // Nome de permissão não suportado por esta versão do navegador; tenta o próximo
+      }
+    }
+    return 'unknown';
+  }
+
+  showAgentBlockedByBrowser() {
+    this.nativeAgentReady = false;
+    this.nativeAccessibilityOk = false;
+    this.agentBlockedByBrowser = true;
+    this.agentStatusDot.className = 'agent-dot warning';
+    this.agentStatusText.textContent = 'O navegador bloqueou o acesso ao agente de mouse/teclado. Libere a permissão de rede local deste site.';
+    if (this.btnFixAccessibility) {
+      this.btnFixAccessibility.textContent = 'Como liberar';
+      this.btnFixAccessibility.classList.remove('hidden');
+    }
+    this.broadcastAgentStatusToClients();
+  }
+
+  showLoopbackPermissionHelp() {
+    alert(
+      'O navegador está bloqueando a ligação entre este site e o agente Seven Acesso.\n\n' +
+      'Para liberar:\n' +
+      '1. Clique no ícone à esquerda do endereço do site (cadeado ou "Ver informações do site").\n' +
+      '   No Edge em modo aplicativo, use o menu "..." no topo da janela > Configurações do site.\n' +
+      '2. Procure "Acesso à rede local" / "Dispositivos na rede local" / "Loopback" e marque "Permitir".\n' +
+      '3. Recarregue a página (F5).\n\n' +
+      'Confirme também que a janela preta do agente (SevenAcesso-Windows.bat) ou o app Seven Acesso está aberto.'
+    );
+  }
+
+  async connectNativeAgent() {
+    if (this.nativeAgentWs && (this.nativeAgentWs.readyState === WebSocket.OPEN || this.nativeAgentWs.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    if (this.nativeAgentRetryTimer) {
+      clearTimeout(this.nativeAgentRetryTimer);
+      this.nativeAgentRetryTimer = null;
+    }
+
+    this.loopbackPermissionState = await this.getLoopbackPermissionState();
+    if (this.loopbackPermissionState === 'denied') {
+      // Tentar de novo não adianta enquanto a permissão estiver negada; o listener de 'change' reconecta
+      this.showAgentBlockedByBrowser();
+      return;
+    }
+    if (this.loopbackPermissionState === 'prompt') {
+      this.agentStatusDot.className = 'agent-dot warning';
+      this.agentStatusText.textContent = 'Clique em "Permitir" no aviso do navegador para liberar o controle de mouse/teclado.';
+    }
+
     try {
       this.nativeAgentWs = new WebSocket('ws://127.0.0.1:9999');
 
       this.nativeAgentWs.onopen = () => {
         this.nativeAgentReady = true;
+        this.agentBlockedByBrowser = false;
+        if (this.btnFixAccessibility) {
+          this.btnFixAccessibility.textContent = 'Ativar Acessibilidade';
+        }
         this.nativeAgentWs.send(JSON.stringify({ action: 'get_status' }));
       };
 
@@ -463,21 +553,27 @@ class RemoteDeskApp {
         } catch (e) {}
       };
 
-      this.nativeAgentWs.onclose = () => {
+      this.nativeAgentWs.onclose = async () => {
         this.nativeAgentReady = false;
         this.nativeAccessibilityOk = false;
+        const state = await this.getLoopbackPermissionState();
+        if (state === 'denied') {
+          this.showAgentBlockedByBrowser();
+          return;
+        }
+        this.agentBlockedByBrowser = false;
         this.agentStatusDot.className = 'agent-dot';
         this.agentStatusText.textContent = 'Agente nativo inativo — abra o app Seven Acesso neste computador para liberar mouse/teclado';
         if (this.btnFixAccessibility) {
           this.btnFixAccessibility.classList.add('hidden');
         }
         this.broadcastAgentStatusToClients();
-        setTimeout(() => this.connectNativeAgent(), 4000);
+        this.nativeAgentRetryTimer = setTimeout(() => this.connectNativeAgent(), 4000);
       };
 
       this.nativeAgentWs.onerror = () => {};
     } catch (e) {
-      setTimeout(() => this.connectNativeAgent(), 4000);
+      this.nativeAgentRetryTimer = setTimeout(() => this.connectNativeAgent(), 4000);
     }
   }
 
@@ -524,7 +620,8 @@ class RemoteDeskApp {
     const payload = JSON.stringify({
       type: 'host_agent_status',
       ready: this.nativeAgentReady,
-      accessibility: this.nativeAccessibilityOk
+      accessibility: this.nativeAccessibilityOk,
+      blocked_by_browser: !!this.agentBlockedByBrowser
     });
     if (this.usePeerJS) {
       Object.values(this.peerHostConns).forEach((conn) => {
@@ -537,9 +634,12 @@ class RemoteDeskApp {
     }
   }
 
-  updateRemoteAgentBadge(ready, accessibility) {
+  updateRemoteAgentBadge(ready, accessibility, blockedByBrowser = false) {
     if (!this.remoteAgentBadge) return;
-    if (ready && accessibility) {
+    if (!ready && blockedByBrowser) {
+      this.remoteAgentBadge.className = 'remote-agent-badge warning';
+      this.remoteAgentBadge.textContent = 'Navegador do Host bloqueou o controle (liberar "rede local")';
+    } else if (ready && accessibility) {
       this.remoteAgentBadge.className = 'remote-agent-badge ok';
       this.remoteAgentBadge.textContent = 'Mouse e Teclado Ativos';
     } else if (ready && !accessibility) {
@@ -703,7 +803,7 @@ class RemoteDeskApp {
         this.passwordModal.classList.add('hidden');
         this.overlayStatusText.textContent = 'Acesso permitido! Estabelecendo fluxo P2P...';
         if (typeof data.agent_ready !== 'undefined') {
-          this.updateRemoteAgentBadge(data.agent_ready, data.agent_accessibility);
+          this.updateRemoteAgentBadge(data.agent_ready, data.agent_accessibility, data.agent_blocked_by_browser);
         }
         if (!this.usePeerJS) {
           this.startClientWebRTC();
@@ -711,7 +811,7 @@ class RemoteDeskApp {
         break;
 
       case 'host_agent_status':
-        this.updateRemoteAgentBadge(data.ready, data.accessibility);
+        this.updateRemoteAgentBadge(data.ready, data.accessibility, data.blocked_by_browser);
         break;
 
       case 'access_rejected':
@@ -822,7 +922,8 @@ class RemoteDeskApp {
         type: 'access_accepted',
         host_id: this.myHostId,
         agent_ready: this.nativeAgentReady,
-        agent_accessibility: this.nativeAccessibilityOk
+        agent_accessibility: this.nativeAccessibilityOk,
+        agent_blocked_by_browser: !!this.agentBlockedByBrowser
       }));
       const call = this.peer.call(clientId, this.localStream);
       this.peerMediaCalls[clientId] = call;
@@ -980,7 +1081,7 @@ class RemoteDeskApp {
       try {
         const msg = JSON.parse(e.data);
         if (msg.type === 'host_agent_status') {
-          this.updateRemoteAgentBadge(msg.ready, msg.accessibility);
+          this.updateRemoteAgentBadge(msg.ready, msg.accessibility, msg.blocked_by_browser);
         }
       } catch (err) {}
     };

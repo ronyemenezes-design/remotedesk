@@ -40,9 +40,22 @@ public class SevenAgent {
         public uint type;
         public INPUTUNION U;
     }
+    // A union precisa conter MOUSEINPUT (o maior membro): sem ele, Marshal.SizeOf(INPUT)
+    // fica menor que o sizeof(INPUT) real do Windows e o SendInput rejeita TODA a digitação
+    // (ERROR_INVALID_PARAMETER) — letras e números não chegavam ao computador controlado.
     [StructLayout(LayoutKind.Explicit)]
     struct INPUTUNION {
+        [FieldOffset(0)] public MOUSEINPUT mi;
         [FieldOffset(0)] public KEYBDINPUT ki;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct MOUSEINPUT {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
     }
     [StructLayout(LayoutKind.Sequential)]
     struct KEYBDINPUT {
