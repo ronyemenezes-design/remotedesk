@@ -1,9 +1,9 @@
 /**
- * RemoteDesk - Lógica WebRTC, Sinalização Dual (Servidor WebSocket / PeerJS Cloud P2P)
- * e Manipulação de Eventos de Mouse/Teclado
+ * Seven Acesso Remoto — Lógica WebRTC, Sinalização Unificada P2P e Controle Mouse/Teclado
+ * Seven Contabilidade (contecomseven.com.br)
  */
 
-// Configuração dos servidores STUN públicos do Google para conexão P2P (NAT Traversal)
+// Configuração dos servidores STUN públicos para conexão P2P (NAT Traversal)
 const RTC_CONFIG = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -23,7 +23,6 @@ async function sha256(text) {
     const hashArray = Array.from(new Uint8Array(hashBuffer));
     return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
   }
-  // Fallback determinístico SHA-256 puro em JS para contextos não-HTTPS em rede local
   const rightRotate = (value, amount) => (value >>> amount) | (value << (32 - amount));
   const mathPow = Math.pow;
   const maxWord = mathPow(2, 32);
@@ -91,6 +90,10 @@ class RemoteDeskApp {
   constructor() {
     this.signalingWs = null;
     this.nativeAgentWs = null;
+    this.nativeAgentReady = false;
+    this.nativeAccessibilityOk = false;
+    this.accessibilityPollTimer = null;
+
     this.peerConnection = null;
     this.dataChannel = null;
     this.localStream = null;
@@ -99,7 +102,7 @@ class RemoteDeskApp {
     this.isInputControlActive = true;
     this.pendingClientId = null;
 
-    // Estado do modo PeerJS Cloud (usado no GitHub Pages / sites estáticos)
+    // Estado do modo PeerJS Cloud (rede global unificada)
     this.usePeerJS = false;
     this.peer = null;
     this.peerHostConns = {};
@@ -123,8 +126,9 @@ class RemoteDeskApp {
     this.btnStartSharing = document.getElementById('btn-start-sharing');
     this.agentStatusDot = document.getElementById('agent-status-dot');
     this.agentStatusText = document.getElementById('agent-status-text');
+    this.btnFixAccessibility = document.getElementById('btn-fix-accessibility');
 
-    // Elementos de Acesso Não Supervisionado
+    // Acesso Não Supervisionado
     this.toggleUnattended = document.getElementById('toggle-unattended');
     this.unattendedFields = document.getElementById('unattended-fields');
     this.unattendedPasswordInput = document.getElementById('unattended-password-input');
@@ -145,11 +149,13 @@ class RemoteDeskApp {
     this.dashboardView = document.getElementById('dashboard-view');
     this.remoteSessionView = document.getElementById('remote-session-view');
     this.sessionTargetId = document.getElementById('session-target-id');
+    this.remoteAgentBadge = document.getElementById('remote-agent-badge');
     this.remoteVideo = document.getElementById('remote-video');
     this.sessionOverlay = document.getElementById('session-overlay');
     this.overlayStatusText = document.getElementById('overlay-status-text');
 
     this.btnToggleInput = document.getElementById('btn-toggle-input');
+    this.toggleInputLabel = document.getElementById('toggle-input-label');
     this.btnFullscreen = document.getElementById('btn-fullscreen');
     this.btnDisconnect = document.getElementById('btn-disconnect');
 
@@ -163,6 +169,10 @@ class RemoteDeskApp {
     this.btnCopyId.addEventListener('click', () => this.copyHostId());
     this.btnStartSharing.addEventListener('click', () => this.startScreenSharing());
     this.btnConnectRemote.addEventListener('click', () => this.initiateRemoteConnection());
+
+    if (this.btnFixAccessibility) {
+      this.btnFixAccessibility.addEventListener('click', () => this.requestMacAccessibility());
+    }
 
     // Eventos de Acesso Não Supervisionado (Host)
     this.toggleUnattended.addEventListener('change', (e) => this.handleUnattendedToggle(e.target.checked));
@@ -200,8 +210,14 @@ class RemoteDeskApp {
     this.btnAcceptAccess.addEventListener('click', () => this.handleAccessDecision(true));
     this.btnRejectAccess.addEventListener('click', () => this.handleAccessDecision(false));
 
-    this.btnToggleInput.addEventListener('click', () => this.toggleInputControl());
-    this.btnFullscreen.addEventListener('click', () => this.toggleFullscreen());
+    this.btnToggleInput.addEventListener('click', () => {
+      this.toggleInputControl();
+      this.remoteVideo.focus({ preventScroll: true });
+    });
+    this.btnFullscreen.addEventListener('click', () => {
+      this.toggleFullscreen();
+      this.remoteVideo.focus({ preventScroll: true });
+    });
     this.btnDisconnect.addEventListener('click', () => this.disconnectSession());
 
     // Eventos do mouse e teclado na visualização remota
@@ -215,34 +231,48 @@ class RemoteDeskApp {
   }
 
   // ==========================================
-  // CONEXÃO DE SINALIZAÇÃO (DUAL MODE)
+  // CONEXÃO DE SINALIZAÇÃO UNIFICADA
   // ==========================================
 
   connectSignalingServer() {
-    const hostname = window.location.hostname;
-    const isStaticHosting = hostname.endsWith('github.io') || window.location.protocol === 'file:';
+    const params = new URLSearchParams(window.location.search);
+    const forceLocalWs = params.get('local') === '1';
 
-    if (isStaticHosting) {
+    if (forceLocalWs) {
+      this.connectWebSocketFallback();
+      return;
+    }
+
+    // Usa PeerJS Cloud por padrão para que o site no GitHub Pages e o app local
+    // se enxerguem na mesma rede P2P global pela internet.
+    if (typeof Peer !== 'undefined') {
       this.connectPeerJS();
+    } else {
+      this.connectWebSocketFallback();
+    }
+  }
+
+  connectWebSocketFallback() {
+    const hostname = window.location.hostname;
+    if (hostname.endsWith('github.io') || window.location.protocol === 'file:') {
+      this.serverStatusDot.className = 'status-indicator offline';
+      this.serverStatusText.textContent = 'Falha na rede P2P. Verifique sua internet.';
       return;
     }
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/ws`;
-    let opened = false;
 
     try {
       this.signalingWs = new WebSocket(wsUrl);
     } catch (err) {
-      this.connectPeerJS();
       return;
     }
 
     this.signalingWs.onopen = () => {
-      opened = true;
       this.usePeerJS = false;
       this.serverStatusDot.className = 'status-indicator online';
-      this.serverStatusText.textContent = 'Servidor de Sinalização Online';
+      this.serverStatusText.textContent = 'Servidor Local Online (LAN)';
       this.signalingWs.send(JSON.stringify({ type: 'register_host' }));
     };
 
@@ -256,24 +286,13 @@ class RemoteDeskApp {
     };
 
     this.signalingWs.onclose = () => {
-      if (!opened) {
-        // Servidor não possui WebSocket /ws (ex: hospedagem estática) -> alterna para PeerJS Cloud
-        this.connectPeerJS();
-        return;
-      }
       this.serverStatusDot.className = 'status-indicator offline';
-      this.serverStatusText.textContent = 'Desconectado do servidor. Tentando reconectar...';
+      this.serverStatusText.textContent = 'Desconectado do servidor. Reconectando...';
       setTimeout(() => this.connectSignalingServer(), 2500);
     };
   }
 
   connectPeerJS() {
-    if (typeof Peer === 'undefined') {
-      this.serverStatusDot.className = 'status-indicator offline';
-      this.serverStatusText.textContent = 'Biblioteca P2P indisponível. Recarregue a página.';
-      return;
-    }
-
     this.usePeerJS = true;
     if (this.peer) {
       try { this.peer.destroy(); } catch (e) {}
@@ -293,7 +312,7 @@ class RemoteDeskApp {
       this.myHostId = candidateId;
       this.hostIdDisplay.textContent = candidateId;
       this.serverStatusDot.className = 'status-indicator online';
-      this.serverStatusText.textContent = 'Rede P2P Online (Nuvem)';
+      this.serverStatusText.textContent = 'Rede P2P Seven Online';
     });
 
     this.peer.on('connection', (conn) => {
@@ -315,7 +334,6 @@ class RemoteDeskApp {
     this.peer.on('error', (err) => {
       console.warn('[PeerJS]', err.type, err.message);
       if (err.type === 'unavailable-id') {
-        // ID sorteado já está em uso: gera outro imediatamente
         setTimeout(() => this.connectPeerJS(), 200);
       } else if (err.type === 'peer-unavailable') {
         if (this.peerConnectTimeout) {
@@ -325,6 +343,14 @@ class RemoteDeskApp {
         alert(`O computador com ID ${this.connectedRemoteId || ''} não está online ou não foi encontrado.`);
         this.resetSessionUI();
       } else if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error' || err.type === 'socket-closed') {
+        // Se estiver rodando localmente sem internet, tenta fallback para /ws
+        const hostname = window.location.hostname;
+        if (!hostname.endsWith('github.io') && window.location.protocol !== 'file:' && !this.myHostId) {
+          try { this.peer.destroy(); } catch (e) {}
+          this.peer = null;
+          this.connectWebSocketFallback();
+          return;
+        }
         this.serverStatusDot.className = 'status-indicator offline';
         this.serverStatusText.textContent = 'Falha na rede P2P. Reconectando...';
         setTimeout(() => this.connectPeerJS(), 3000);
@@ -405,6 +431,7 @@ class RemoteDeskApp {
       this.remoteVideo.srcObject = remoteStream;
       this.remoteVideo.play().catch(() => {});
       this.sessionOverlay.classList.add('hidden');
+      this.remoteVideo.focus({ preventScroll: true });
     });
 
     call.on('close', () => {
@@ -414,27 +441,113 @@ class RemoteDeskApp {
     });
   }
 
-  // Conecta ao agente nativo de mouse/teclado que roda no computador local
+  // ==========================================
+  // AGENTE NATIVO LOCAL (MOUSE E TECLADO)
+  // ==========================================
+
   connectNativeAgent() {
     try {
       this.nativeAgentWs = new WebSocket('ws://127.0.0.1:9999');
 
       this.nativeAgentWs.onopen = () => {
-        this.agentStatusDot.className = 'agent-dot online';
-        this.agentStatusText.textContent = 'Agente nativo de mouse/teclado: Ativo e pronto';
+        this.nativeAgentReady = true;
+        this.nativeAgentWs.send(JSON.stringify({ action: 'get_status' }));
+      };
+
+      this.nativeAgentWs.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'agent_status') {
+            this.updateLocalAgentUI(msg);
+          }
+        } catch (e) {}
       };
 
       this.nativeAgentWs.onclose = () => {
+        this.nativeAgentReady = false;
+        this.nativeAccessibilityOk = false;
         this.agentStatusDot.className = 'agent-dot';
-        this.agentStatusText.textContent = 'Agente nativo: Inativo (execute "python3 main.py" para controle remoto)';
+        this.agentStatusText.textContent = 'Agente nativo inativo — abra o app Seven Acesso neste computador para liberar mouse/teclado';
+        if (this.btnFixAccessibility) {
+          this.btnFixAccessibility.classList.add('hidden');
+        }
+        this.broadcastAgentStatusToClients();
         setTimeout(() => this.connectNativeAgent(), 4000);
       };
 
-      this.nativeAgentWs.onerror = () => {
-        // Silencioso para evitar poluição no console quando reconectando
-      };
+      this.nativeAgentWs.onerror = () => {};
     } catch (e) {
       setTimeout(() => this.connectNativeAgent(), 4000);
+    }
+  }
+
+  updateLocalAgentUI(status) {
+    this.nativeAgentReady = !!status.ready;
+    this.nativeAccessibilityOk = !!status.accessibility;
+
+    if (this.nativeAgentReady && this.nativeAccessibilityOk) {
+      this.agentStatusDot.className = 'agent-dot online';
+      this.agentStatusText.textContent = 'Agente nativo de mouse/teclado: Ativo e pronto';
+      if (this.btnFixAccessibility) {
+        this.btnFixAccessibility.classList.add('hidden');
+      }
+      if (this.accessibilityPollTimer) {
+        clearInterval(this.accessibilityPollTimer);
+        this.accessibilityPollTimer = null;
+      }
+    } else if (this.nativeAgentReady && !this.nativeAccessibilityOk) {
+      this.agentStatusDot.className = 'agent-dot warning';
+      this.agentStatusText.textContent = 'Agente ativo, mas sem permissão de Acessibilidade no macOS (mouse/teclado bloqueados)';
+      if (this.btnFixAccessibility) {
+        this.btnFixAccessibility.classList.remove('hidden');
+      }
+      // Continua verificando a cada 2s caso o usuário libere em Ajustes do Sistema
+      if (!this.accessibilityPollTimer) {
+        this.accessibilityPollTimer = setInterval(() => {
+          if (this.nativeAgentWs && this.nativeAgentWs.readyState === WebSocket.OPEN) {
+            this.nativeAgentWs.send(JSON.stringify({ action: 'get_status' }));
+          }
+        }, 2000);
+      }
+    }
+    this.broadcastAgentStatusToClients();
+  }
+
+  requestMacAccessibility() {
+    if (this.nativeAgentWs && this.nativeAgentWs.readyState === WebSocket.OPEN) {
+      this.nativeAgentWs.send(JSON.stringify({ action: 'request_accessibility_prompt' }));
+      alert('Se o macOS exibir a janela de permissão, clique em "Abrir Ajustes do Sistema" > Privacidade e Segurança > Acessibilidade e ative o Terminal / Python / Seven Acesso.');
+    }
+  }
+
+  broadcastAgentStatusToClients() {
+    const payload = JSON.stringify({
+      type: 'host_agent_status',
+      ready: this.nativeAgentReady,
+      accessibility: this.nativeAccessibilityOk
+    });
+    if (this.usePeerJS) {
+      Object.values(this.peerHostConns).forEach((conn) => {
+        if (conn && conn.open) {
+          try { conn.send(payload); } catch (e) {}
+        }
+      });
+    } else if (this.dataChannel && this.dataChannel.readyState === 'open') {
+      try { this.dataChannel.send(payload); } catch (e) {}
+    }
+  }
+
+  updateRemoteAgentBadge(ready, accessibility) {
+    if (!this.remoteAgentBadge) return;
+    if (ready && accessibility) {
+      this.remoteAgentBadge.className = 'remote-agent-badge ok';
+      this.remoteAgentBadge.textContent = 'Mouse e Teclado Ativos';
+    } else if (ready && !accessibility) {
+      this.remoteAgentBadge.className = 'remote-agent-badge warning';
+      this.remoteAgentBadge.textContent = 'Host sem Acessibilidade (macOS)';
+    } else {
+      this.remoteAgentBadge.className = 'remote-agent-badge offline';
+      this.remoteAgentBadge.textContent = 'Apenas Visualização (Agente offline no Host)';
     }
   }
 
@@ -525,7 +638,7 @@ class RemoteDeskApp {
     this.sendControlMessage({
       type: 'request_manual_approval',
       target_id: this.connectedRemoteId,
-      client_name: 'Usuário Remoto'
+      client_name: 'Equipe Seven'
     });
   }
 
@@ -589,9 +702,16 @@ class RemoteDeskApp {
       case 'access_accepted':
         this.passwordModal.classList.add('hidden');
         this.overlayStatusText.textContent = 'Acesso permitido! Estabelecendo fluxo P2P...';
+        if (typeof data.agent_ready !== 'undefined') {
+          this.updateRemoteAgentBadge(data.agent_ready, data.agent_accessibility);
+        }
         if (!this.usePeerJS) {
           this.startClientWebRTC();
         }
+        break;
+
+      case 'host_agent_status':
+        this.updateRemoteAgentBadge(data.ready, data.accessibility);
         break;
 
       case 'access_rejected':
@@ -698,7 +818,12 @@ class RemoteDeskApp {
         }
       }
 
-      conn.send(JSON.stringify({ type: 'access_accepted', host_id: this.myHostId }));
+      conn.send(JSON.stringify({
+        type: 'access_accepted',
+        host_id: this.myHostId,
+        agent_ready: this.nativeAgentReady,
+        agent_accessibility: this.nativeAccessibilityOk
+      }));
       const call = this.peer.call(clientId, this.localStream);
       this.peerMediaCalls[clientId] = call;
       return;
@@ -738,6 +863,9 @@ class RemoteDeskApp {
 
     this.peerConnection.ondatachannel = (event) => {
       this.dataChannel = event.channel;
+      this.dataChannel.onopen = () => {
+        this.broadcastAgentStatusToClients();
+      };
       this.dataChannel.onmessage = (e) => {
         if (this.nativeAgentWs && this.nativeAgentWs.readyState === WebSocket.OPEN) {
           this.nativeAgentWs.send(e.data);
@@ -783,6 +911,10 @@ class RemoteDeskApp {
 
     this.connectedRemoteId = targetId;
     this.sessionTargetId.textContent = `Conectado a: ${targetId}`;
+    if (this.remoteAgentBadge) {
+      this.remoteAgentBadge.className = 'remote-agent-badge';
+      this.remoteAgentBadge.textContent = 'Verificando controle...';
+    }
     this.dashboardView.classList.add('hidden');
     this.remoteSessionView.classList.remove('hidden');
     this.sessionOverlay.classList.remove('hidden');
@@ -808,7 +940,7 @@ class RemoteDeskApp {
         this.overlayStatusText.textContent = 'Solicitando autorização ao computador remoto...';
         conn.send(JSON.stringify({
           type: 'request_access',
-          client_name: 'Usuário Remoto'
+          client_name: 'Equipe Seven'
         }));
       });
 
@@ -832,23 +964,33 @@ class RemoteDeskApp {
     this.signalingWs.send(JSON.stringify({
       type: 'request_access',
       target_id: targetId,
-      client_name: 'Usuário Remoto'
+      client_name: 'Equipe Seven'
     }));
   }
 
   startClientWebRTC() {
     this.peerConnection = new RTCPeerConnection(RTC_CONFIG);
 
+    // Canal ordenado e confiável para garantir que nenhum clique ou tecla seja perdido
     this.dataChannel = this.peerConnection.createDataChannel('input-events', {
-      ordered: false,
-      maxRetransmits: 0
+      ordered: true
     });
+
+    this.dataChannel.onmessage = (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (msg.type === 'host_agent_status') {
+          this.updateRemoteAgentBadge(msg.ready, msg.accessibility);
+        }
+      } catch (err) {}
+    };
 
     this.peerConnection.ontrack = (event) => {
       if (event.streams && event.streams[0]) {
         this.remoteVideo.srcObject = event.streams[0];
         this.remoteVideo.play().catch(() => {});
         this.sessionOverlay.classList.add('hidden');
+        this.remoteVideo.focus({ preventScroll: true });
       }
     };
 
@@ -919,7 +1061,7 @@ class RemoteDeskApp {
   setupRemoteInputListeners() {
     let lastMoveTime = 0;
 
-    // Movimento do Mouse (com limitação suave para 60fps)
+    // Movimento do Mouse (com suporte a arrastar / drag)
     this.remoteVideo.addEventListener('mousemove', (e) => {
       if (!this.isInputControlActive || !this.isInputChannelOpen()) return;
 
@@ -937,8 +1079,9 @@ class RemoteDeskApp {
       }
     });
 
-    // Clique pressionado (MouseDown)
+    // Clique pressionado (MouseDown) e foco automático para teclado
     this.remoteVideo.addEventListener('mousedown', (e) => {
+      this.remoteVideo.focus({ preventScroll: true });
       if (!this.isInputControlActive || !this.isInputChannelOpen()) return;
       e.preventDefault();
 
@@ -976,26 +1119,47 @@ class RemoteDeskApp {
       if (!this.isInputControlActive || !this.isInputChannelOpen()) return;
       e.preventDefault();
 
-      this.sendInputPayload({
-        action: 'mouse_scroll',
-        dy: -Math.sign(e.deltaY) * 5,
-        dx: Math.sign(e.deltaX) * 5
-      });
+      const dy = e.deltaY ? -Math.sign(e.deltaY) * 3 : 0;
+      const dx = e.deltaX ? Math.sign(e.deltaX) * 3 : 0;
+      if (dy !== 0 || dx !== 0) {
+        this.sendInputPayload({
+          action: 'mouse_scroll',
+          dy: dy,
+          dx: dx
+        });
+      }
     }, { passive: false });
 
     // Bloqueia menu de contexto do navegador para repassar botão direito do mouse
     this.remoteVideo.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    // Teclado
+    // Teclado completo (texto Unicode, Espaço, teclas especiais e atalhos Ctrl/Cmd/Alt)
     window.addEventListener('keydown', (e) => {
       if (!this.isInputControlActive || this.remoteSessionView.classList.contains('hidden')) return;
       if (!this.isInputChannelOpen()) return;
 
-      if (e.key === 'Tab' || e.key === 'Backspace' || e.key === 'Escape') {
+      // Impede que o navegador intercepte Tab, Espaço, Setas, Enter ou atalhos durante a sessão remota
+      if (e.key !== 'F12') {
         e.preventDefault();
       }
 
-      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const modifiers = {
+        ctrl: e.ctrlKey,
+        shift: e.shiftKey,
+        alt: e.altKey,
+        meta: e.metaKey
+      };
+
+      const isModifierOnly = ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph'].includes(e.key);
+      if (isModifierOnly && e.repeat) return;
+
+      if (e.key === ' ') {
+        this.sendInputPayload({
+          action: 'key_down',
+          key: 'space',
+          modifiers: modifiers
+        });
+      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
         this.sendInputPayload({
           action: 'type_text',
           text: e.key
@@ -1003,7 +1167,8 @@ class RemoteDeskApp {
       } else {
         this.sendInputPayload({
           action: 'key_down',
-          key: e.key
+          key: e.key,
+          modifiers: modifiers
         });
       }
     });
@@ -1012,9 +1177,25 @@ class RemoteDeskApp {
       if (!this.isInputControlActive || this.remoteSessionView.classList.contains('hidden')) return;
       if (!this.isInputChannelOpen()) return;
 
+      if (e.key !== 'F12') {
+        e.preventDefault();
+      }
+
+      // Caracteres comuns digitados via type_text não precisam de key_up
+      if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        return;
+      }
+
+      const keyToSend = e.key === ' ' ? 'space' : e.key;
       this.sendInputPayload({
         action: 'key_up',
-        key: e.key
+        key: keyToSend,
+        modifiers: {
+          ctrl: e.ctrlKey,
+          shift: e.shiftKey,
+          alt: e.altKey,
+          meta: e.metaKey
+        }
       });
     });
   }
@@ -1060,10 +1241,14 @@ class RemoteDeskApp {
     this.isInputControlActive = !this.isInputControlActive;
     if (this.isInputControlActive) {
       this.btnToggleInput.classList.add('active');
-      this.btnToggleInput.textContent = 'Controle Ativo';
+      if (this.toggleInputLabel) {
+        this.toggleInputLabel.textContent = 'Controle Ativo';
+      }
     } else {
       this.btnToggleInput.classList.remove('active');
-      this.btnToggleInput.textContent = 'Apenas Visualização';
+      if (this.toggleInputLabel) {
+        this.toggleInputLabel.textContent = 'Apenas Visualização';
+      }
     }
   }
 

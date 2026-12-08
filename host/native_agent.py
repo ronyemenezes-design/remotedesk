@@ -3,10 +3,9 @@ Agente local para o Host.
 Recebe comandos de mouse e teclado via WebSocket local (ws://127.0.0.1:9999)
 e injeta no Sistema Operacional (macOS ou Windows).
 """
-import asyncio
-import json
+import sys
 from host.input_injector import InputInjector
-from server.websocket_server import WebSocketClient
+
 
 class NativeHostAgent:
     def __init__(self, port=9999):
@@ -14,20 +13,33 @@ class NativeHostAgent:
         self.injector = InputInjector()
         self.server = None
 
+    def get_status_payload(self):
+        return {
+            "type": "agent_status",
+            "ready": True,
+            "platform": sys.platform,
+            "accessibility": self.injector.is_accessibility_trusted(prompt=False),
+            "screen": self.injector.get_screen_resolution(),
+        }
+
     async def start(self):
         from server.websocket_server import HTTPServerWithWebSocket
         server_instance = HTTPServerWithWebSocket(
             host="127.0.0.1",
             port=self.port,
-            on_message_handler=self.handle_input_event
+            on_connect_handler=self.handle_connect,
+            on_message_handler=self.handle_input_event,
         )
         self.server = await server_instance.start()
         print(f"[HostAgent] Agente nativo ativo em ws://127.0.0.1:{self.port} (pronto para controlar mouse/teclado)")
         return self.server
 
+    async def handle_connect(self, client):
+        await client.send_json(self.get_status_payload())
+
     async def handle_input_event(self, client, data):
         action = data.get("action")
-        
+
         if action == "mouse_move":
             self.injector.mouse_move(data.get("x", 0), data.get("y", 0))
 
@@ -44,16 +56,27 @@ class NativeHostAgent:
             self.injector.mouse_scroll(data.get("dy", 0), data.get("dx", 0))
 
         elif action == "key_down":
-            self.injector.key_press(data.get("key", ""), down=True)
+            self.injector.key_press(
+                data.get("key", ""),
+                down=True,
+                modifiers=data.get("modifiers"),
+            )
 
         elif action == "key_up":
-            self.injector.key_press(data.get("key", ""), down=False)
+            self.injector.key_press(
+                data.get("key", ""),
+                down=False,
+                modifiers=data.get("modifiers"),
+            )
 
         elif action == "type_text":
             self.injector.type_unicode(data.get("text", ""))
 
-        elif action == "get_screen_info":
-            await client.send_json({
-                "type": "screen_info",
-                "info": self.injector.get_screen_resolution()
-            })
+        elif action == "get_status" or action == "get_screen_info":
+            await client.send_json(self.get_status_payload())
+
+        elif action == "request_accessibility_prompt":
+            trusted = self.injector.is_accessibility_trusted(prompt=True)
+            payload = self.get_status_payload()
+            payload["accessibility"] = trusted
+            await client.send_json(payload)

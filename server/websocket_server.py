@@ -122,12 +122,13 @@ class WebSocketClient:
 
 
 class HTTPServerWithWebSocket:
-    def __init__(self, host="0.0.0.0", port=8080, static_dir="web", on_message_handler=None, on_disconnect_handler=None):
+    def __init__(self, host="0.0.0.0", port=8080, static_dir="web", on_message_handler=None, on_disconnect_handler=None, on_connect_handler=None):
         self.host = host
         self.port = port
         self.static_dir = os.path.abspath(static_dir)
         self.on_message = on_message_handler
         self.on_disconnect = on_disconnect_handler
+        self.on_connect = on_connect_handler
         self.clients = set()
 
     async def start(self):
@@ -194,6 +195,12 @@ class HTTPServerWithWebSocket:
 
         client = WebSocketClient(reader, writer, path)
         self.clients.add(client)
+
+        if self.on_connect:
+            try:
+                await self.on_connect(client)
+            except Exception:
+                pass
 
         try:
             while not client.closed:
