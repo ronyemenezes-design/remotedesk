@@ -1157,3 +1157,23 @@ body.modo-cliente .cards-grid {
   grid-template-columns: minmax(0, 520px);
   justify-content: center;
 }
+
+/* Ajuda de permissão de Gravação de Tela (app do Mac) */
+.mac-permission-help {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid rgba(240, 180, 60, 0.45);
+  background: rgba(240, 180, 60, 0.08);
+  border-radius: 10px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.mac-permission-help ol {
+  margin: 8px 0 12px 18px;
+  padding: 0;
+}
+.mac-permission-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
