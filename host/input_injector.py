@@ -17,6 +17,32 @@ class CGPoint(Structure):
     _fields_ = [("x", c_double), ("y", c_double)]
 
 
+# Estruturas do SendInput (Windows). A union precisa ter MOUSEINPUT (o maior membro)
+# para que ctypes.sizeof(INPUT) bata com o sizeof(INPUT) do Windows; caso contrário o
+# SendInput recusa a chamada.
+class _MOUSEINPUT(Structure):
+    _fields_ = [("dx", ctypes.c_int32), ("dy", ctypes.c_int32), ("mouseData", ctypes.c_uint32),
+                ("dwFlags", ctypes.c_uint32), ("time", ctypes.c_uint32), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _KEYBDINPUT(Structure):
+    _fields_ = [("wVk", ctypes.c_uint16), ("wScan", ctypes.c_uint16), ("dwFlags", ctypes.c_uint32),
+                ("time", ctypes.c_uint32), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT)]
+
+
+class _INPUT(Structure):
+    _fields_ = [("type", ctypes.c_uint32), ("u", _INPUTUNION)]
+
+
+WIN_INPUT_KEYBOARD = 1
+WIN_KEYEVENTF_KEYUP = 0x0002
+WIN_KEYEVENTF_UNICODE = 0x0004
+
+
 # Bitmasks de modificadores no macOS (CGEventFlags)
 MAC_FLAG_SHIFT = 0x00020000
 MAC_FLAG_CONTROL = 0x00040000
@@ -252,10 +278,18 @@ class InputInjector:
                     self.app.CGEventKeyboardSetUnicodeString(evt_up, len(char), buf)
                     self._post_and_release(evt_up)
         elif self.platform.startswith("win"):
-            for char in text:
-                code = ord(char)
-                self.user32.keybd_event(0, code, 0x0004, 0)
-                self.user32.keybd_event(0, code, 0x0004 | 0x0002, 0)
+            # keybd_event não suporta KEYEVENTF_UNICODE (o scan code é de 1 byte e trunca
+            # caracteres fora do Latin-1); SendInput é a API correta para texto Unicode.
+            data = text.encode("utf-16-le")
+            units = [int.from_bytes(data[i:i + 2], "little") for i in range(0, len(data), 2)]
+            for unit in units:
+                inputs = (_INPUT * 2)()
+                for idx, flags in enumerate((WIN_KEYEVENTF_UNICODE, WIN_KEYEVENTF_UNICODE | WIN_KEYEVENTF_KEYUP)):
+                    inputs[idx].type = WIN_INPUT_KEYBOARD
+                    inputs[idx].u.ki = _KEYBDINPUT(0, unit, flags, 0, 0)
+                sent = self.user32.SendInput(2, inputs, ctypes.sizeof(_INPUT))
+                if sent != 2:
+                    print(f"[InputInjector] SendInput falhou ao digitar {chr(unit)!r} (erro {ctypes.GetLastError()})")
 
     def _mac_flags_from_modifiers(self, modifiers):
         if not modifiers:
