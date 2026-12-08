@@ -1,0 +1,59 @@
+# Compila o SevenAcesso.exe (Windows) e publica na Release "windows".
+# O botão de download do site aponta para:
+# https://github.com/ronyemenezes-design/remotedesk/releases/download/windows/SevenAcesso.exe
+name: Compilar SevenAcesso.exe (Windows)
+
+on:
+  push:
+    branches: [main, sevenacesso-exe-windows]
+    paths:
+      - 'main.py'
+      - 'host/**'
+      - 'server/**'
+      - 'web/**'
+      - 'remotedesk.spec'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Instalar ferramentas de build
+        run: python -m pip install --upgrade pip pyinstaller pillow
+
+      - name: Gerar SevenAcesso.exe
+        run: pyinstaller --clean --noconfirm remotedesk.spec
+
+      - name: Conferir executável
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist/SevenAcesso.exe)) { throw "dist/SevenAcesso.exe não foi gerado" }
+          Get-Item dist/SevenAcesso.exe | Format-List Name, Length, LastWriteTime
+
+      - name: Guardar como artefato da execução
+        uses: actions/upload-artifact@v4
+        with:
+          name: SevenAcesso-Windows
+          path: dist/SevenAcesso.exe
+
+      - name: Publicar na Release "windows" (só a partir do main)
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view windows *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create windows --title "Seven Acesso para Windows" --notes "Baixe o SevenAcesso.exe, dê dois cliques e informe o ID ao analista da Seven." --latest
+          }
+          gh release upload windows dist/SevenAcesso.exe --clobber

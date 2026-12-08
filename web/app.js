@@ -111,8 +111,19 @@ class RemoteDeskApp {
     this.peerClientCall = null;
     this.peerConnectTimeout = null;
 
+    // Modo cliente: página aberta pelo SevenAcesso.exe (http://localhost:8080/?modo=cliente)
+    this.clientMode = new URLSearchParams(window.location.search).get('modo') === 'cliente';
+    this.fixedIdRetries = 0;
+    this.autoShareTried = false;
+
     this.cacheDOM();
     this.bindEvents();
+    if (this.clientMode) {
+      document.body.classList.add('modo-cliente');
+      const title = document.querySelector('.console-section .section-header h2');
+      if (title) title.textContent = 'Informe este ID ao analista da Seven';
+      document.title = 'Seven Acesso Remoto';
+    }
     this.initUnattendedAccess();
     this.connectSignalingServer();
     this.connectNativeAgent();
@@ -308,7 +319,17 @@ class RemoteDeskApp {
     this.serverStatusDot.className = 'status-indicator';
     this.serverStatusText.textContent = 'Conectando à rede P2P...';
 
-    const candidateId = this.generateNineDigitId();
+    let candidateId = this.generateNineDigitId();
+    if (this.clientMode) {
+      // ID fixo, como no AnyDesk: o mesmo número a cada vez que o cliente abre o programa
+      let saved = null;
+      try { saved = localStorage.getItem('seven_id_fixo'); } catch (e) {}
+      if (saved && /^\d{3}-\d{3}-\d{3}$/.test(saved)) {
+        candidateId = saved;
+      } else {
+        try { localStorage.setItem('seven_id_fixo', candidateId); } catch (e) {}
+      }
+    }
     this.peer = new Peer(PEER_PREFIX + candidateId, {
       config: RTC_CONFIG,
       debug: 1
@@ -319,6 +340,10 @@ class RemoteDeskApp {
       this.hostIdDisplay.textContent = candidateId;
       this.serverStatusDot.className = 'status-indicator online';
       this.serverStatusText.textContent = 'Rede P2P Seven Online';
+      this.fixedIdRetries = 0;
+      if (this.clientMode) {
+        this.autoStartSharing();
+      }
     });
 
     this.peer.on('connection', (conn) => {
@@ -340,7 +365,18 @@ class RemoteDeskApp {
     this.peer.on('error', (err) => {
       console.warn('[PeerJS]', err.type, err.message);
       if (err.type === 'unavailable-id') {
-        setTimeout(() => this.connectPeerJS(), 200);
+        if (this.clientMode && this.fixedIdRetries < 15) {
+          // O registro da sessão anterior leva alguns segundos para expirar na rede P2P;
+          // aguarda e tenta de novo com o MESMO ID.
+          this.fixedIdRetries++;
+          this.serverStatusText.textContent = 'Recuperando seu ID...';
+          setTimeout(() => this.connectPeerJS(), 4000);
+        } else {
+          if (this.clientMode) {
+            try { localStorage.removeItem('seven_id_fixo'); } catch (e) {}
+          }
+          setTimeout(() => this.connectPeerJS(), 200);
+        }
       } else if (err.type === 'peer-unavailable') {
         if (this.peerConnectTimeout) {
           clearTimeout(this.peerConnectTimeout);
@@ -848,7 +884,17 @@ class RemoteDeskApp {
   // LÓGICA DO HOST (QUEM COMPARTILHA A TELA)
   // ==========================================
 
-  async startScreenSharing() {
+  // No .exe a tela inteira é escolhida automaticamente pelo navegador; o cliente não precisa clicar.
+  async autoStartSharing() {
+    if (this.autoShareTried || this.localStream) return;
+    this.autoShareTried = true;
+    const ok = await this.startScreenSharing({ silent: true });
+    if (!ok) {
+      this.agentStatusText.textContent = 'Clique em "Iniciar Compartilhamento de Tela" para liberar o acesso.';
+    }
+  }
+
+  async startScreenSharing(options = {}) {
     if (this.localStream) return true;
     try {
       this.localStream = await navigator.mediaDevices.getDisplayMedia({
@@ -883,7 +929,9 @@ class RemoteDeskApp {
       return true;
     } catch (err) {
       console.error('Erro ao capturar tela:', err);
-      alert('Não foi possível capturar a tela. Verifique as permissões do navegador.');
+      if (!options.silent) {
+        alert('Não foi possível capturar a tela. Verifique as permissões do navegador.');
+      }
       return false;
     }
   }
