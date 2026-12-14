@@ -569,7 +569,9 @@ class RemoteDeskApp {
     }
 
     try {
-      this.nativeAgentWs = new WebSocket('ws://127.0.0.1:9999');
+      // No app do cliente o agente usa porta própria (informada na URL: ?agente=52816)
+      const agentPort = new URLSearchParams(window.location.search).get('agente') || '9999';
+      this.nativeAgentWs = new WebSocket(`ws://127.0.0.1:${/^\d{2,5}$/.test(agentPort) ? agentPort : '9999'}`);
 
       this.nativeAgentWs.onopen = () => {
         this.nativeAgentReady = true;

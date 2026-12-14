@@ -40,7 +40,10 @@ IS_FROZEN = getattr(sys, "frozen", False)
 IS_MAC = sys.platform == "darwin"
 IS_WIN = sys.platform.startswith("win")
 IS_CLIENT_APP = IS_FROZEN and (IS_WIN or IS_MAC)
-CLIENT_PORT = 8080
+# Portas próprias do app do cliente. 8080 e 9999 são muito usadas por outros programas
+# (sistemas, assinadores, servidores locais) e causavam conflito no Windows.
+CLIENT_PORT = 52815
+CLIENT_AGENT_PORT = 52816
 CHROME_DOWNLOAD_URL = "https://www.google.com/chrome/"
 
 
@@ -174,19 +177,20 @@ async def main():
     local_ip = get_local_ip()
     port_web = int(os.environ.get("PORT", 8080))
     port_agent = 9999
-    client_url = f"http://localhost:{CLIENT_PORT}/?modo=cliente"
+    client_url = f"http://localhost:{CLIENT_PORT}/?modo=cliente&agente={CLIENT_AGENT_PORT}"
 
     if IS_CLIENT_APP:
         port_web = CLIENT_PORT
+        port_agent = CLIENT_AGENT_PORT
         # Já está aberto (usuário clicou duas vezes de novo): só traz a janela e sai.
         if port_in_use("127.0.0.1", port_web) or port_in_use("127.0.0.1", port_agent):
             if not running_instance_is_current(port_web):
-                # Outra versão (antiga) do Seven Acesso ocupa as portas: se a janela nova
-                # se ligar a ela, a tela não é transmitida inteira e o mouse não funciona.
+                # Quem ocupa a porta não é este Seven Acesso: outro programa do computador.
                 show_client_message(
                     "Seven Acesso Remoto",
-                    "Uma versão antiga do Seven Acesso ainda está aberta neste computador. "
-                    "Reinicie o computador (ou encerre o Seven Acesso antigo) e abra o Seven Acesso novamente.",
+                    f"Outro programa deste computador está usando a porta {port_web} ou {port_agent}, "
+                    "de que o Seven Acesso precisa. Reinicie o computador e abra o Seven Acesso de novo. "
+                    "Se a mensagem continuar, avise a Seven Contabilidade.",
                 )
                 return
             if not launch_client_window(client_url):
@@ -210,7 +214,10 @@ async def main():
     await web_server.start()
 
     # 3. Inicializar Agente Nativo de Controle de Mouse e Teclado
-    host_agent = NativeHostAgent(port=port_agent)
+    host_agent = NativeHostAgent(
+        port=port_agent,
+        extra_origins={f"http://localhost:{port_web}", f"http://127.0.0.1:{port_web}"},
+    )
     await host_agent.start()
 
     if IS_CLIENT_APP and IS_MAC and not host_agent.injector.is_accessibility_trusted(prompt=False):

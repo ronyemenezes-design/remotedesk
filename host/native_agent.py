@@ -18,8 +18,9 @@ AGENT_ALLOWED_ORIGINS = {
 
 
 class NativeHostAgent:
-    def __init__(self, port=9999):
+    def __init__(self, port=9999, extra_origins=None):
         self.port = port
+        self.allowed_origins = set(AGENT_ALLOWED_ORIGINS) | set(extra_origins or ())
         self.injector = InputInjector()
         self.server = None
 
@@ -43,7 +44,7 @@ class NativeHostAgent:
             port=self.port,
             on_connect_handler=self.handle_connect,
             on_message_handler=self.handle_input_event,
-            allowed_origins=AGENT_ALLOWED_ORIGINS,
+            allowed_origins=self.allowed_origins,
         )
         self.server_instance = server_instance
         self.server = await server_instance.start()
