@@ -31,12 +31,21 @@ jobs:
       - name: Instalar ferramentas de build (bootloader do PyInstaller compilado aqui)
         # O "bootloader" pronto que vem com o PyInstaller é o mesmo usado por muitos vírus
         # feitos em Python, e por isso os antivírus o marcam. Compilado aqui, ele fica único.
-        env:
-          PYINSTALLER_COMPILE_BOOTLOADER: '1'
+        shell: pwsh
         run: |
-          python -m pip install --upgrade pip wheel setuptools
-          python -m pip install --no-binary pyinstaller pyinstaller
-          python -m pip install pillow
+          python -m pip install --upgrade pip wheel setuptools pillow
+          python -m pip download pyinstaller --no-binary :all: --no-deps -d pyi-src
+          $tar = Get-ChildItem pyi-src -Filter 'pyinstaller-*.tar.gz' | Select-Object -First 1
+          tar -xzf $tar.FullName -C pyi-src
+          $srcdir = Get-ChildItem pyi-src -Directory | Where-Object { $_.Name -like 'pyinstaller-*' } | Select-Object -First 1
+          Push-Location (Join-Path $srcdir.FullName 'bootloader')
+          python ./waf all --target-arch=64bit
+          if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar o bootloader' }
+          Pop-Location
+          python -m pip install $srcdir.FullName
+          $boot = python -c "import PyInstaller, os; print(os.path.join(os.path.dirname(PyInstaller.__file__), 'bootloader', 'Windows-64bit-intel', 'runw.exe'))"
+          Get-Item $boot | Format-List FullName, Length, LastWriteTime
+          (Get-FileHash $boot -Algorithm SHA256).Hash
 
       - name: Gerar SevenAcesso.exe
         run: pyinstaller --clean --noconfirm remotedesk.spec
