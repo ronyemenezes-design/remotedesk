@@ -43,11 +43,34 @@ jobs:
       - name: Gerar SevenAcesso.app
         run: pyinstaller --clean --noconfirm remotedesk.spec
 
-      - name: Assinar (ad-hoc, sem conta Apple) e conferir
+      - name: Assinar e conferir
+        # Com o certificado próprio da Seven (segredo MAC_SIGN_P12), a assinatura é a mesma em
+        # todas as versões: o macOS reconhece cada atualização como o mesmo app e mantém as
+        # permissões de Acessibilidade e Gravação de Tela. Sem o segredo, assina "ad-hoc".
+        env:
+          MAC_SIGN_P12: ${{ secrets.MAC_SIGN_P12 }}
+          MAC_SIGN_P12_PASSWORD: ${{ secrets.MAC_SIGN_P12_PASSWORD }}
         run: |
           test -d dist/SevenAcesso.app
-          codesign --force --deep --sign - dist/SevenAcesso.app
+          if [ -n "$MAC_SIGN_P12" ]; then
+            KC="$RUNNER_TEMP/seven-sign.keychain-db"
+            KCPASS="$(uuidgen)"
+            security create-keychain -p "$KCPASS" "$KC"
+            security set-keychain-settings -lut 21600 "$KC"
+            security unlock-keychain -p "$KCPASS" "$KC"
+            echo "$MAC_SIGN_P12" | base64 --decode > "$RUNNER_TEMP/seven.p12"
+            security import "$RUNNER_TEMP/seven.p12" -k "$KC" -P "$MAC_SIGN_P12_PASSWORD" -T /usr/bin/codesign
+            rm -f "$RUNNER_TEMP/seven.p12"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KCPASS" "$KC" >/dev/null
+            security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+            codesign --force --deep --keychain "$KC" --sign "Seven Contabilidade - Seven Acesso" dist/SevenAcesso.app
+            echo "Assinado com o certificado da Seven" >> "$GITHUB_STEP_SUMMARY"
+          else
+            codesign --force --deep --sign - dist/SevenAcesso.app
+            echo "Assinado ad-hoc (segredo MAC_SIGN_P12 ainda não cadastrado)" >> "$GITHUB_STEP_SUMMARY"
+          fi
           codesign --verify --deep --strict dist/SevenAcesso.app
+          codesign -dr - dist/SevenAcesso.app
           /usr/libexec/PlistBuddy -c "Print :LSUIElement" dist/SevenAcesso.app/Contents/Info.plist
           lipo -archs dist/SevenAcesso.app/Contents/MacOS/SevenAcesso
 
