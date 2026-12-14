@@ -28,8 +28,15 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Instalar ferramentas de build
-        run: python -m pip install --upgrade pip pyinstaller pillow
+      - name: Instalar ferramentas de build (bootloader do PyInstaller compilado aqui)
+        # O "bootloader" pronto que vem com o PyInstaller é o mesmo usado por muitos vírus
+        # feitos em Python, e por isso os antivírus o marcam. Compilado aqui, ele fica único.
+        env:
+          PYINSTALLER_COMPILE_BOOTLOADER: '1'
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install --no-binary pyinstaller pyinstaller
+          python -m pip install pillow
 
       - name: Gerar SevenAcesso.exe
         run: pyinstaller --clean --noconfirm remotedesk.spec
@@ -39,6 +46,32 @@ jobs:
         run: |
           if (-not (Test-Path dist/SevenAcesso.exe)) { throw "dist/SevenAcesso.exe não foi gerado" }
           Get-Item dist/SevenAcesso.exe | Format-List Name, Length, LastWriteTime
+
+      - name: Verificar com o Windows Defender antes de publicar
+        id: defender
+        shell: pwsh
+        run: |
+          $mp = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+          if (-not (Test-Path $mp)) {
+            "Defender indisponível nesta máquina de build; verificação pulada." | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          & $mp -SignatureUpdate | Out-Null
+          function Scan($file, $label) {
+            $out = & $mp -Scan -ScanType 3 -File $file -DisableRemediation 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            $res = switch ($code) { 0 { 'sem ameaças' } 2 { 'AMEAÇA DETECTADA' } default { "verificação não concluída (código $code)" } }
+            "**$label**: $res" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+            Write-Host $out
+            return $code
+          }
+          # Referência: a versão que está no ar hoje
+          $env:GH_TOKEN = '${{ github.token }}'
+          gh release download windows --pattern SevenAcesso.exe --dir publicado --clobber 2>$null
+          if (Test-Path publicado/SevenAcesso.exe) { Scan (Resolve-Path publicado/SevenAcesso.exe) 'Versão publicada atualmente' | Out-Null }
+          $novo = Scan (Resolve-Path dist/SevenAcesso.exe) 'Nova versão'
+          if ($novo -eq 2) { throw 'O Windows Defender marcou a nova versão; ela NÃO será publicada.' }
+          exit 0
 
       - name: Guardar como artefato da execução
         uses: actions/upload-artifact@v4

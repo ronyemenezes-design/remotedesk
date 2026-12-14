@@ -1,0 +1,29 @@
+# Dados de versão gravados no SevenAcesso.exe (aparecem em Propriedades > Detalhes).
+# Executáveis sem editor/produto identificados são vistos com mais desconfiança pelos antivírus.
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(1, 2, 0, 0),
+    prodvers=(1, 2, 0, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable(
+        u'041604b0',
+        [StringStruct(u'CompanyName', u'Seven Contabilidade'),
+         StringStruct(u'FileDescription', u'Seven Acesso Remoto - suporte da Seven Contabilidade'),
+         StringStruct(u'FileVersion', u'1.2.0.0'),
+         StringStruct(u'InternalName', u'SevenAcesso'),
+         StringStruct(u'LegalCopyright', u'Seven Contabilidade - Maraba/PA'),
+         StringStruct(u'OriginalFilename', u'SevenAcesso.exe'),
+         StringStruct(u'ProductName', u'Seven Acesso Remoto'),
+         StringStruct(u'ProductVersion', u'1.2.0.0')])
+    ]),
+    VarFileInfo([VarStruct(u'Translation', [1046, 1200])])
+  ]
+)

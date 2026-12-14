@@ -948,7 +948,7 @@ input[type="text"]:focus {
   width: auto;
   height: auto;
   object-fit: contain;
-  cursor: crosshair;
+  cursor: default;
   outline: none;
 }
 

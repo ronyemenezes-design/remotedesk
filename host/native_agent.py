@@ -69,7 +69,12 @@ class NativeHostAgent:
             self.injector.mouse_click(data.get("x", 0), data.get("y", 0), data.get("button", "left"))
 
         elif action == "mouse_scroll":
-            self.injector.mouse_scroll(data.get("dy", 0), data.get("dx", 0))
+            self.injector.mouse_scroll(
+                data.get("dy", 0),
+                data.get("dx", 0),
+                wheel_y=data.get("wy"),
+                wheel_x=data.get("wx"),
+            )
 
         elif action == "key_down":
             self.injector.key_press(

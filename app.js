@@ -942,10 +942,16 @@ class RemoteDeskApp {
       this.localStream = await navigator.mediaDevices.getDisplayMedia({
         video: {
           cursor: 'always',
-          frameRate: { ideal: 60, max: 60 }
+          // 30 fps é o padrão de ferramentas de acesso remoto: metade da banda de 60 fps,
+          // menos atraso no codificador e imagem mais estável em internet comum.
+          frameRate: { ideal: 30, max: 30 }
         },
         audio: false
       });
+      const capturedTrack = this.localStream.getVideoTracks()[0];
+      if (capturedTrack && 'contentHint' in capturedTrack) {
+        capturedTrack.contentHint = 'detail';
+      }
 
       this.btnStartSharing.classList.remove('btn-primary');
       this.btnStartSharing.classList.add('btn-success');
@@ -1017,6 +1023,7 @@ class RemoteDeskApp {
       }));
       const call = this.peer.call(clientId, this.localStream);
       this.peerMediaCalls[clientId] = call;
+      this.tuneVideoSenderWhenReady(call.peerConnection);
       return;
     }
 
@@ -1076,6 +1083,7 @@ class RemoteDeskApp {
 
     const offer = await this.peerConnection.createOffer();
     await this.peerConnection.setLocalDescription(offer);
+    this.tuneVideoSenderWhenReady(this.peerConnection);
 
     this.signalingWs.send(JSON.stringify({
       type: 'webrtc_offer',
@@ -1249,32 +1257,72 @@ class RemoteDeskApp {
     }
   }
 
-  setupRemoteInputListeners() {
-    let lastMoveTime = 0;
+  // O navegador limita o vídeo de compartilhamento de tela a ~2,5 Mbps por padrão:
+  // a imagem borra e "trava" quando o mouse mexe em algo. Aumenta o limite e mantém 30 fps.
+  tuneVideoSenderWhenReady(pc) {
+    if (!pc) return;
+    const apply = async () => {
+      const senders = pc.getSenders ? pc.getSenders() : [];
+      for (const sender of senders) {
+        if (!sender.track || sender.track.kind !== 'video') continue;
+        try {
+          const params = sender.getParameters();
+          if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+          params.encodings[0].maxBitrate = 8000000;
+          params.encodings[0].maxFramerate = 30;
+          params.degradationPreference = 'balanced';
+          await sender.setParameters(params);
+        } catch (e) {
+          console.warn('Não foi possível ajustar o envio de vídeo:', e);
+        }
+      }
+    };
+    if (pc.connectionState === 'connected') {
+      apply();
+    } else {
+      const onChange = () => {
+        if (pc.connectionState === 'connected') {
+          pc.removeEventListener('connectionstatechange', onChange);
+          apply();
+        }
+      };
+      pc.addEventListener('connectionstatechange', onChange);
+      setTimeout(apply, 1500);
+    }
+  }
 
-    // Movimento do Mouse (com suporte a arrastar / drag)
+  setupRemoteInputListeners() {
+    // Movimento do Mouse (com suporte a arrastar / drag).
+    // Junta os movimentos e envia no máximo um por quadro de tela, SEMPRE com a última
+    // posição — antes os movimentos dentro de 16 ms eram descartados e o cursor remoto
+    // parava antes do ponto onde o mouse realmente estava.
+    let pendingMove = null;
+    let moveScheduled = false;
+    const flushMove = () => {
+      moveScheduled = false;
+      if (!pendingMove) return;
+      const norm = pendingMove;
+      pendingMove = null;
+      this.sendInputPayload({ action: 'mouse_move', x: norm.x, y: norm.y });
+    };
     this.remoteVideo.addEventListener('mousemove', (e) => {
       if (!this.isInputControlActive || !this.isInputChannelOpen()) return;
-
-      const now = performance.now();
-      if (now - lastMoveTime < 16) return;
-      lastMoveTime = now;
-
       const norm = this.getNormalizedCoordinates(e);
-      if (norm) {
-        this.sendInputPayload({
-          action: 'mouse_move',
-          x: norm.x,
-          y: norm.y
-        });
+      if (!norm) return;
+      pendingMove = norm;
+      if (!moveScheduled) {
+        moveScheduled = true;
+        requestAnimationFrame(flushMove);
       }
     });
+    this.flushPendingMouseMove = flushMove;
 
     // Clique pressionado (MouseDown) e foco automático para teclado
     this.remoteVideo.addEventListener('mousedown', (e) => {
       this.remoteVideo.focus({ preventScroll: true });
       if (!this.isInputControlActive || !this.isInputChannelOpen()) return;
       e.preventDefault();
+      flushMove();
 
       const norm = this.getNormalizedCoordinates(e);
       const btn = e.button === 0 ? 'left' : (e.button === 2 ? 'right' : 'middle');
@@ -1292,6 +1340,7 @@ class RemoteDeskApp {
     this.remoteVideo.addEventListener('mouseup', (e) => {
       if (!this.isInputControlActive || !this.isInputChannelOpen()) return;
       e.preventDefault();
+      flushMove();
 
       const norm = this.getNormalizedCoordinates(e);
       const btn = e.button === 0 ? 'left' : (e.button === 2 ? 'right' : 'middle');
@@ -1305,20 +1354,36 @@ class RemoteDeskApp {
       }
     });
 
-    // Scroll da Roda do Mouse
+    // Rolagem proporcional. Antes cada evento virava 3 linhas fixas: o trackpad do Mac
+    // dispara dezenas de eventos por gesto, e a página do outro lado "voava".
+    // Agora soma o deslocamento real e envia em unidades do Windows (120 = 1 clique da roda).
+    let wheelAccX = 0;
+    let wheelAccY = 0;
+    let wheelTimer = null;
+    const flushWheel = () => {
+      wheelTimer = null;
+      const wy = Math.round(-wheelAccY * 1.2);
+      const wx = Math.round(wheelAccX * 1.2);
+      wheelAccX = 0;
+      wheelAccY = 0;
+      if (wy === 0 && wx === 0) return;
+      this.sendInputPayload({
+        action: 'mouse_scroll',
+        wy: wy,
+        wx: wx,
+        // compatibilidade com agentes antigos (linhas)
+        dy: wy ? Math.sign(wy) * Math.max(1, Math.round(Math.abs(wy) / 40)) : 0,
+        dx: wx ? Math.sign(wx) * Math.max(1, Math.round(Math.abs(wx) / 40)) : 0
+      });
+    };
     this.remoteVideo.addEventListener('wheel', (e) => {
       if (!this.isInputControlActive || !this.isInputChannelOpen()) return;
       e.preventDefault();
-
-      const dy = e.deltaY ? -Math.sign(e.deltaY) * 3 : 0;
-      const dx = e.deltaX ? Math.sign(e.deltaX) * 3 : 0;
-      if (dy !== 0 || dx !== 0) {
-        this.sendInputPayload({
-          action: 'mouse_scroll',
-          dy: dy,
-          dx: dx
-        });
-      }
+      // deltaMode: 0 = pixels, 1 = linhas, 2 = páginas
+      const unit = e.deltaMode === 1 ? 40 : (e.deltaMode === 2 ? 800 : 1);
+      wheelAccY += e.deltaY * unit;
+      wheelAccX += e.deltaX * unit;
+      if (!wheelTimer) wheelTimer = setTimeout(flushWheel, 30);
     }, { passive: false });
 
     // Bloqueia menu de contexto do navegador para repassar botão direito do mouse

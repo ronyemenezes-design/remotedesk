@@ -38,7 +38,24 @@ class _INPUT(Structure):
     _fields_ = [("type", ctypes.c_uint32), ("u", _INPUTUNION)]
 
 
+WIN_INPUT_MOUSE = 0
 WIN_INPUT_KEYBOARD = 1
+WIN_MOUSEEVENTF_MOVE = 0x0001
+WIN_MOUSEEVENTF_LEFTDOWN = 0x0002
+WIN_MOUSEEVENTF_LEFTUP = 0x0004
+WIN_MOUSEEVENTF_RIGHTDOWN = 0x0008
+WIN_MOUSEEVENTF_RIGHTUP = 0x0010
+WIN_MOUSEEVENTF_MIDDLEDOWN = 0x0020
+WIN_MOUSEEVENTF_MIDDLEUP = 0x0040
+WIN_MOUSEEVENTF_WHEEL = 0x0800
+WIN_MOUSEEVENTF_HWHEEL = 0x1000
+WIN_MOUSEEVENTF_VIRTUALDESK = 0x4000
+WIN_MOUSEEVENTF_ABSOLUTE = 0x8000
+WIN_BUTTON_FLAGS = {
+    "left": (WIN_MOUSEEVENTF_LEFTDOWN, WIN_MOUSEEVENTF_LEFTUP),
+    "right": (WIN_MOUSEEVENTF_RIGHTDOWN, WIN_MOUSEEVENTF_RIGHTUP),
+    "middle": (WIN_MOUSEEVENTF_MIDDLEDOWN, WIN_MOUSEEVENTF_MIDDLEUP),
+}
 WIN_KEYEVENTF_KEYUP = 0x0002
 WIN_KEYEVENTF_UNICODE = 0x0004
 
@@ -189,7 +206,46 @@ class InputInjector:
     def get_screen_resolution(self):
         return {"width": self.screen_width, "height": self.screen_height}
 
+    def _refresh_screen_size(self):
+        try:
+            if self.platform == "darwin":
+                main_display = self.app.CGMainDisplayID()
+                self.screen_width = self.app.CGDisplayPixelsWide(main_display) or self.screen_width
+                self.screen_height = self.app.CGDisplayPixelsHigh(main_display) or self.screen_height
+            elif self.platform.startswith("win"):
+                self.screen_width = self.user32.GetSystemMetrics(0) or self.screen_width
+                self.screen_height = self.user32.GetSystemMetrics(1) or self.screen_height
+        except Exception:
+            pass
+
+    # ---------- Windows: eventos reais de mouse via SendInput ----------
+    # SetCursorPos + mouse_event não geram movimento "de verdade" na fila de entrada:
+    # arrastar janelas, selecionar texto e passar o mouse sobre menus falhavam em vários apps.
+    def _win_send_mouse(self, flags, dx=0, dy=0, data=0):
+        inp = _INPUT()
+        inp.type = WIN_INPUT_MOUSE
+        inp.u.mi = _MOUSEINPUT(int(dx), int(dy), int(data) & 0xFFFFFFFF, flags, 0, 0)
+        self.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
+
+    def _win_absolute(self, px, py):
+        """Converte um pixel da tela principal para a escala 0..65535 da área de trabalho virtual."""
+        vx = self.user32.GetSystemMetrics(76)   # SM_XVIRTUALSCREEN
+        vy = self.user32.GetSystemMetrics(77)   # SM_YVIRTUALSCREEN
+        vw = self.user32.GetSystemMetrics(78) or self.screen_width   # SM_CXVIRTUALSCREEN
+        vh = self.user32.GetSystemMetrics(79) or self.screen_height  # SM_CYVIRTUALSCREEN
+        ax = int(round((px - vx) * 65535 / max(1, vw - 1)))
+        ay = int(round((py - vy) * 65535 / max(1, vh - 1)))
+        return ax, ay
+
+    def _win_mouse_at(self, px, py, extra_flags=0):
+        ax, ay = self._win_absolute(px, py)
+        self._win_send_mouse(
+            WIN_MOUSEEVENTF_MOVE | WIN_MOUSEEVENTF_ABSOLUTE | WIN_MOUSEEVENTF_VIRTUALDESK | extra_flags,
+            ax, ay,
+        )
+
     def _normalize_coords(self, norm_x, norm_y):
+        self._refresh_screen_size()
         real_x = max(0, min(self.screen_width - 1, int(norm_x * self.screen_width)))
         real_y = max(0, min(self.screen_height - 1, int(norm_y * self.screen_height)))
         return real_x, real_y
@@ -215,7 +271,7 @@ class InputInjector:
             evt = self.app.CGEventCreateMouseEvent(None, evt_type, pt, btn_type)
             self._post_and_release(evt)
         elif self.platform.startswith("win"):
-            self.user32.SetCursorPos(real_x, real_y)
+            self._win_mouse_at(real_x, real_y)
 
     def mouse_down(self, norm_x, norm_y, button="left"):
         self._pressed_buttons.add(button)
@@ -227,9 +283,8 @@ class InputInjector:
             evt = self.app.CGEventCreateMouseEvent(None, evt_type, pt, btn_type)
             self._post_and_release(evt)
         elif self.platform.startswith("win"):
-            self.user32.SetCursorPos(real_x, real_y)
-            flags = 0x0002 if button == "left" else (0x0008 if button == "right" else 0x0020)
-            self.user32.mouse_event(flags, 0, 0, 0, 0)
+            down_flag = WIN_BUTTON_FLAGS.get(button, WIN_BUTTON_FLAGS["left"])[0]
+            self._win_mouse_at(real_x, real_y, down_flag)
 
     def mouse_up(self, norm_x, norm_y, button="left"):
         self._pressed_buttons.discard(button)
@@ -241,9 +296,8 @@ class InputInjector:
             evt = self.app.CGEventCreateMouseEvent(None, evt_type, pt, btn_type)
             self._post_and_release(evt)
         elif self.platform.startswith("win"):
-            self.user32.SetCursorPos(real_x, real_y)
-            flags = 0x0004 if button == "left" else (0x0010 if button == "right" else 0x0040)
-            self.user32.mouse_event(flags, 0, 0, 0, 0)
+            up_flag = WIN_BUTTON_FLAGS.get(button, WIN_BUTTON_FLAGS["left"])[1]
+            self._win_mouse_at(real_x, real_y, up_flag)
 
     def mouse_click(self, norm_x, norm_y, button="left"):
         self.mouse_move(norm_x, norm_y)
@@ -251,16 +305,30 @@ class InputInjector:
         time.sleep(0.01)
         self.mouse_up(norm_x, norm_y, button)
 
-    def mouse_scroll(self, dy, dx=0):
+    def mouse_scroll(self, dy, dx=0, wheel_y=None, wheel_x=None):
+        """
+        Rolagem. wheel_y/wheel_x vêm em unidades do Windows (120 = um "clique" da roda;
+        positivo = para cima / para a direita) e permitem rolagem suave e proporcional,
+        inclusive a partir do trackpad do Mac. dy/dx (linhas) ficam por compatibilidade.
+        """
+        if wheel_y is None and wheel_x is None:
+            wheel_y = int(dy) * 40
+            wheel_x = int(dx) * 40
+        wheel_y = int(wheel_y or 0)
+        wheel_x = int(wheel_x or 0)
+        if not wheel_y and not wheel_x:
+            return
         if self.platform == "darwin":
-            # kCGScrollEventUnitLine = 1, wheelCount = 2 (vertical + horizontal)
-            evt = self.app.CGEventCreateScrollWheelEvent2(None, 1, 2, int(dy), int(dx), 0)
+            # kCGScrollEventUnitPixel = 0; 120 unidades ≈ 100 px (mesma escala usada pelo navegador)
+            evt = self.app.CGEventCreateScrollWheelEvent2(
+                None, 0, 2, int(round(wheel_y / 1.2)), int(round(wheel_x / 1.2)), 0
+            )
             self._post_and_release(evt)
         elif self.platform.startswith("win"):
-            if dy:
-                self.user32.mouse_event(0x0800, 0, 0, int(dy * 40), 0)
-            if dx:
-                self.user32.mouse_event(0x01000, 0, 0, int(dx * 40), 0)
+            if wheel_y:
+                self._win_send_mouse(WIN_MOUSEEVENTF_WHEEL, data=wheel_y)
+            if wheel_x:
+                self._win_send_mouse(WIN_MOUSEEVENTF_HWHEEL, data=wheel_x)
 
     def type_unicode(self, text):
         """Digita texto diretamente com suporte completo a caracteres especiais e acentos."""

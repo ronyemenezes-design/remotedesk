@@ -116,7 +116,8 @@ else:
         debug=False,
         bootloader_ignore_signals=False,
         strip=False,
-        upx=True,
+        # UPX (compactação) é um dos principais gatilhos de falso positivo em antivírus
+        upx=False,
         upx_exclude=[],
         runtime_tmpdir=None,
         console=False,  # Não abre janela de prompt/terminal preta (abre direto como app GUI)
@@ -126,4 +127,5 @@ else:
         codesign_identity=None,
         entitlements_file=None,
         icon=EXE_ICON,
+        version=os.path.join(BASE_DIR, 'windows_version_info.txt') if IS_WIN else None,
     )
