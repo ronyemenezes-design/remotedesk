@@ -152,6 +152,45 @@ def show_client_message(title, text, offer_chrome_download=False):
             pass
 
 
+# Aberto pela inicialização automática do Windows (instalador): a janela começa minimizada.
+START_MINIMIZED = "--inicio" in sys.argv
+
+
+def minimize_client_window_later(timeout=40):
+    """Windows: minimiza a janela do Seven Acesso assim que ela aparecer (sem atrapalhar o cliente)."""
+    if not IS_WIN:
+        return
+    import threading, time, ctypes
+    from ctypes import wintypes
+
+    def worker():
+        user32 = ctypes.windll.user32
+        EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            found = []
+
+            def cb(hwnd, _):
+                if user32.IsWindowVisible(hwnd):
+                    n = user32.GetWindowTextLengthW(hwnd)
+                    if n:
+                        buf = ctypes.create_unicode_buffer(n + 1)
+                        user32.GetWindowTextW(hwnd, buf, n + 1)
+                        if "Seven Acesso" in buf.value:
+                            found.append(hwnd)
+                return True
+
+            user32.EnumWindows(EnumProc(cb), 0)
+            if found:
+                time.sleep(2)  # deixa a página carregar e iniciar a transmissão
+                for hwnd in found:
+                    user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+                return
+            time.sleep(1)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
 def open_desktop_window(url):
     """Tenta abrir a janela dedicada de aplicativo ou navegador padrão."""
     try:
@@ -227,6 +266,8 @@ async def main():
 
     if IS_CLIENT_APP:
         browser_proc = launch_client_window(client_url)
+        if browser_proc is not None and START_MINIMIZED:
+            minimize_client_window_later()
         if browser_proc is None:
             if IS_MAC:
                 show_client_message(

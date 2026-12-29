@@ -269,9 +269,16 @@ class RemoteDeskApp {
     }
   }
 
+  // Site publicado (GitHub Pages ou remoto.contecomseven.com.br): não existe servidor /ws,
+  // só a rede P2P. O servidor local só existe quando a página vem do próprio computador.
+  isStaticSite() {
+    const h = window.location.hostname;
+    return h.endsWith('github.io') || h.endsWith('contecomseven.com.br');
+  }
+
   connectWebSocketFallback() {
     const hostname = window.location.hostname;
-    if (hostname.endsWith('github.io') || window.location.protocol === 'file:') {
+    if (this.isStaticSite() || window.location.protocol === 'file:') {
       this.serverStatusDot.className = 'status-indicator offline';
       this.serverStatusText.textContent = 'Falha na rede P2P. Verifique sua internet.';
       return;
@@ -387,7 +394,7 @@ class RemoteDeskApp {
       } else if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error' || err.type === 'socket-closed') {
         // Se estiver rodando localmente sem internet, tenta fallback para /ws
         const hostname = window.location.hostname;
-        if (!hostname.endsWith('github.io') && window.location.protocol !== 'file:' && !this.myHostId) {
+        if (!this.isStaticSite() && window.location.protocol !== 'file:' && !this.myHostId) {
           try { this.peer.destroy(); } catch (e) {}
           this.peer = null;
           this.connectWebSocketFallback();

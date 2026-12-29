@@ -12,6 +12,8 @@ on:
       - 'server/**'
       - 'web/**'
       - 'remotedesk.spec'
+      - 'installer_windows.iss'
+      - 'assets/**'
       - '.github/workflows/build-windows.yml'
   workflow_dispatch:
 
@@ -56,6 +58,21 @@ jobs:
           if (-not (Test-Path dist/SevenAcesso.exe)) { throw "dist/SevenAcesso.exe não foi gerado" }
           Get-Item dist/SevenAcesso.exe | Format-List Name, Length, LastWriteTime
 
+      - name: Gerar o instalador (SevenAcesso-Instalador.exe)
+        shell: pwsh
+        run: |
+          python -c "from PIL import Image; Image.open('assets/seven-app-icon.png').convert('RGBA').save('assets/seven-app-icon.ico', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress | Out-Null
+            $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw 'Inno Setup não encontrado' }
+          $ver = (Get-Date -Format 'yyyy.M.d') + '.' + $env:GITHUB_RUN_NUMBER
+          & $iscc "/DMyAppVersion=$ver" installer_windows.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Falha ao gerar o instalador' }
+          Get-Item dist/SevenAcesso-Instalador.exe | Format-List Name, Length, LastWriteTime
+
       - name: Verificar com o Windows Defender antes de publicar
         id: defender
         shell: pwsh
@@ -80,13 +97,17 @@ jobs:
           if (Test-Path publicado/SevenAcesso.exe) { Scan (Resolve-Path publicado/SevenAcesso.exe) 'Versão publicada atualmente' | Out-Null }
           $novo = Scan (Resolve-Path dist/SevenAcesso.exe) 'Nova versão'
           if ($novo -eq 2) { throw 'O Windows Defender marcou a nova versão; ela NÃO será publicada.' }
+          $inst = Scan (Resolve-Path dist/SevenAcesso-Instalador.exe) 'Instalador'
+          if ($inst -eq 2) { throw 'O Windows Defender marcou o instalador; ele NÃO será publicado.' }
           exit 0
 
       - name: Guardar como artefato da execução
         uses: actions/upload-artifact@v4
         with:
           name: SevenAcesso-Windows
-          path: dist/SevenAcesso.exe
+          path: |
+            dist/SevenAcesso.exe
+            dist/SevenAcesso-Instalador.exe
 
       - name: Publicar na Release "windows" (só a partir do main)
         if: github.ref == 'refs/heads/main'
@@ -105,4 +126,6 @@ jobs:
           }
           gh release download windows --pattern SevenAcesso.exe --dir anterior --clobber
           if ($LASTEXITCODE -eq 0) { gh release upload windows-anterior anterior/SevenAcesso.exe --clobber }
-          gh release upload windows dist/SevenAcesso.exe --clobber
+          gh release download windows --pattern SevenAcesso-Instalador.exe --dir anterior --clobber 2>$null
+          if (Test-Path anterior/SevenAcesso-Instalador.exe) { gh release upload windows-anterior anterior/SevenAcesso-Instalador.exe --clobber }
+          gh release upload windows dist/SevenAcesso.exe dist/SevenAcesso-Instalador.exe --clobber
