@@ -73,6 +73,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Falha ao gerar o instalador' }
           Get-Item dist/SevenAcesso-Instalador.exe | Format-List Name, Length, LastWriteTime
 
+      - name: Testar o instalador (instala, confere e desinstala)
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/SevenAcesso-Instalador.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=desktopicon,autostart' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Instalador terminou com código $($p.ExitCode)" }
+          $exe = Join-Path $env:ProgramFiles 'Seven Acesso\SevenAcesso.exe'
+          if (-not (Test-Path $exe)) { throw 'SevenAcesso.exe não foi instalado' }
+          $t = Get-ScheduledTask -TaskName 'Seven Acesso - Inicialização' -ErrorAction Stop
+          "Tarefa: $($t.TaskName) | Ação: $($t.Actions[0].Execute) $($t.Actions[0].Arguments) | Nível: $($t.Principal.RunLevel) | Grupo: $($t.Principal.GroupId)"
+          if ($t.Actions[0].Arguments -ne '--inicio') { throw 'Argumento da tarefa incorreto' }
+          if ("$($t.Principal.RunLevel)" -ne 'Highest') { throw 'A tarefa não está com nível elevado' }
+          $un = Join-Path $env:ProgramFiles 'Seven Acesso\unins000.exe'
+          $u = Start-Process $un -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          Start-Sleep -Seconds 3
+          if (Get-ScheduledTask -TaskName 'Seven Acesso - Inicialização' -ErrorAction SilentlyContinue) { throw 'A tarefa não foi removida na desinstalação' }
+          "Teste do instalador: OK (instalação, inicialização automática e desinstalação)" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+
       - name: Verificar com o Windows Defender antes de publicar
         id: defender
         shell: pwsh
