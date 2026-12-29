@@ -372,12 +372,16 @@ class RemoteDeskApp {
     this.peer.on('error', (err) => {
       console.warn('[PeerJS]', err.type, err.message);
       if (err.type === 'unavailable-id') {
-        if (this.clientMode && this.fixedIdRetries < 15) {
-          // O registro da sessão anterior leva alguns segundos para expirar na rede P2P;
-          // aguarda e tenta de novo com o MESMO ID.
+        if (this.clientMode) {
+          // O ID fixo é do computador: nunca troca. Se outra janela antiga ainda o usa
+          // (ou o registro anterior ainda não expirou na rede P2P), tenta de novo com o MESMO ID.
           this.fixedIdRetries++;
-          this.serverStatusText.textContent = 'Recuperando seu ID...';
-          setTimeout(() => this.connectPeerJS(), 4000);
+          this.serverStatusText.textContent = this.fixedIdRetries > 6
+            ? 'Seu ID está em uso por outra janela do Seven Acesso. Feche-a ou reinicie o computador.'
+            : 'Recuperando seu ID...';
+          try { this.peer.destroy(); } catch (e) {}
+          this.peer = null;
+          setTimeout(() => this.connectPeerJS(), 5000);
         } else {
           if (this.clientMode) {
             try { localStorage.removeItem('seven_id_fixo'); } catch (e) {}

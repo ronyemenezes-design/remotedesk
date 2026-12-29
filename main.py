@@ -98,6 +98,32 @@ def client_profile_dir():
     return path
 
 
+def close_stale_client_browsers():
+    """
+    Fecha janelas do navegador que ainda usam o perfil exclusivo do Seven Acesso
+    (sobras de uma sessão anterior, por exemplo do .exe avulso antes de instalar).
+    Uma janela antiga aberta segura o ID fixo e impede a nova de se registrar.
+    """
+    profile = client_profile_dir()
+    try:
+        if IS_WIN:
+            ps = (
+                "$p=[regex]::Escape('" + profile.replace("'", "''") + "');"
+                "Get-CimInstance Win32_Process | "
+                "Where-Object { ($_.Name -eq 'msedge.exe' -or $_.Name -eq 'chrome.exe') -and $_.CommandLine -match $p } | "
+                "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+            )
+            subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=20,
+            )
+        elif IS_MAC:
+            subprocess.run(["pkill", "-f", profile], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    except Exception:
+        pass
+
+
 def launch_client_window(url):
     """
     Abre a janela do Seven Acesso num perfil de navegador exclusivo, com opções que:
@@ -265,6 +291,7 @@ async def main():
         host_agent.injector.is_accessibility_trusted(prompt=True)
 
     if IS_CLIENT_APP:
+        close_stale_client_browsers()
         browser_proc = launch_client_window(client_url)
         if browser_proc is not None and START_MINIMIZED:
             minimize_client_window_later()
