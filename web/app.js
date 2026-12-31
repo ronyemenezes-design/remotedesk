@@ -1406,6 +1406,10 @@ class RemoteDeskApp {
     window.addEventListener('keydown', (e) => {
       if (!this.isInputControlActive || this.remoteSessionView.classList.contains('hidden')) return;
       if (!this.isInputChannelOpen()) return;
+      // Não captura o teclado enquanto houver uma janela aberta (ex.: senha) ou um campo de texto em foco
+      if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
+      const alvo = e.target;
+      if (alvo && (alvo.tagName === 'INPUT' || alvo.tagName === 'TEXTAREA' || alvo.isContentEditable)) return;
 
       // Impede que o navegador intercepte Tab, Espaço, Setas, Enter ou atalhos durante a sessão remota
       if (e.key !== 'F12') {
@@ -1445,6 +1449,10 @@ class RemoteDeskApp {
     window.addEventListener('keyup', (e) => {
       if (!this.isInputControlActive || this.remoteSessionView.classList.contains('hidden')) return;
       if (!this.isInputChannelOpen()) return;
+      // Não captura o teclado enquanto houver uma janela aberta (ex.: senha) ou um campo de texto em foco
+      if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
+      const alvo = e.target;
+      if (alvo && (alvo.tagName === 'INPUT' || alvo.tagName === 'TEXTAREA' || alvo.isContentEditable)) return;
 
       if (e.key !== 'F12') {
         e.preventDefault();
